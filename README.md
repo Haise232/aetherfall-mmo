@@ -455,31 +455,130 @@ Técnicas que merece la pena destacar: modelos glTF animados por código (el dra
 - **Git y GitHub** para el control de versiones.
 - **Presupuesto cero**: ninguna herramienta de pago ni servicio con coste en el producto. Hosting en un PC propio y túnel gratuito de Cloudflare.
 
-### Agentes y subagentes de Claude Code
+### Flujo de trabajo
 
-Claude Code puede delegar trabajo en **subagentes**: instancias con su propio contexto y un perfil especializado (ficheros Markdown en `.claude/agents/`, copiados del repositorio comunitario [VoltAgent/awesome-claude-code-subagents](https://github.com/VoltAgent/awesome-claude-code-subagents)). La sesión principal reparte la tarea, revisa el informe del subagente y comprueba con `typecheck`, `build` y los bots antes de darlo por bueno.
+Todo el código se escribió con Claude Code. Una **sesión principal** habla con el usuario, decide y escribe la mayor parte del código. Cuando un trabajo es grande y se puede dividir sin pisarse, lo **delega en subagentes**: instancias con su propio contexto y un perfil especializado que trabajan en segundo plano y devuelven un informe.
 
-Cifras sacadas del historial de sesiones de Claude Code (invocaciones reales, del 17 al 26 de noviembre de 2026):
+```mermaid
+flowchart TD
+    U["Petición del usuario<br/>(una cosa cada vez)"] --> P["Sesión principal<br/>lee AGENTS.md y la memoria del proyecto"]
+    P --> D{"¿Es grande y divisible<br/>sin tocar los mismos ficheros?"}
+    D -- No --> M["La sesión principal<br/>lo programa directamente"]
+    D -- Sí --> O["(Opcional) agent-organizer<br/>escribe un plan de reparto"]
+    O --> C
+    D -- Sí --> C["La sesión principal fija el contrato<br/>tipos y reglas en packages/shared"]
+    C --> A1["Subagente A<br/>sus ficheros"]
+    C --> A2["Subagente B<br/>sus ficheros"]
+    C --> A3["Subagente C<br/>sus ficheros"]
+    A1 & A2 & A3 --> R["Informes finales"]
+    R --> I["Revisión e integración<br/>en main.ts / zone.ts"]
+    M --> V
+    I --> V["Verificación<br/>typecheck · build · bots de tools/bots · capturas"]
+    V -- falla --> P
+    V -- bien --> W["AGENTS.md, ADR y memoria actualizados"]
+    W --> G["Commit (lo pide el usuario)"]
+```
 
-| Agente | Veces | Qué hizo |
-|--------|:-----:|----------|
-| `game-developer` | 11 | Dragón: realismo, montura, silla y sonido · rediseño de todas las monturas y sus andares · plaza del mercado en 3D · parques y vecinos · sonido ambiente de agua y naturaleza · modelos de enemigos animales y humanoides · rediseño del lago y nado · capital tropical de Puerto Escama · fauna y vida de Aldamar |
-| `general-purpose` | 8 | Combate (mecánicas, IA, sensación de golpe) · habilidades vistosas y elementos · recolección y pesca con herramientas · noche y luciérnagas · suavizado y control con ratón · arreglo del retroceso al parar · snapshots ligeros del servidor |
-| `agent-organizer` | 2 | Reparto del trabajo de la casa de subastas · plan para preparar el repositorio y este README |
-| `backend-developer` | 1 | Lógica de la casa de subastas en el servidor (`apps/server/src/market.ts`) |
-| `frontend-developer` | 1 | Interfaz de la casa de subastas (`apps/client/src/ui/market.ts`) |
+**Reglas que se daban a cada subagente** (copiadas de los encargos reales):
 
-El resto del juego (servidor autoritativo, protocolo, cuentas y administración, misiones, catedral y castillo, progresión, regiones, portales, barcos, despliegue...) lo escribió directamente la sesión principal de Claude Code, sin subagentes.
+- **Contrato primero, e intocable.** La sesión principal escribía antes los tipos, constantes y posiciones en `packages/shared` (por ejemplo `market.ts` y los mensajes `mk*` de `protocol.ts`). Así el servidor, la interfaz y la escena 3D se podían hacer a la vez sin esperarse.
+- **Cada agente es dueño de sus ficheros.** El encargo dice qué ficheros puede tocar y cuáles son de otro agente que trabaja en paralelo. Si necesita algo de fuera, lo pide en el informe en vez de editarlo.
+- **No romper el trabajo de nadie.** Nada de `git stash`, `checkout` ni `restore`. Hay que respetar los cambios sin guardar del usuario y volver a leer `zone.ts` y `main.ts` justo antes de cada edición.
+- **No tocar el servidor real.** El puerto 8787 es el del juego publicado. Las pruebas se hacen en otro puerto con la base de datos en memoria: `PORT=8899 DB_PATH=:memory: ALLOW_GUEST=1 npx tsx apps/server/src/main.ts`.
+- **Sin commits.** Los commits los hace la sesión principal, después de verificar.
+- **Todo en español** (comentarios y textos del juego), con el estilo compacto del código que ya existe.
 
-Los otros agentes instalados en `.claude/agents/` (`websocket-engineer`, `typescript-pro`, `security-engineer`, `security-auditor`, `performance-engineer`, `qa-expert`, `devops-engineer`, `fintech-engineer`, `ui-designer`, `fullstack-developer`, `database-optimizer`, `postgres-pro`, `knowledge-synthesizer`) aparecen en el [plan de equipo](docs/PLAN-EQUIPO.md), pero no se llegaron a invocar.
+### Rondas de trabajo con subagentes
+
+Sacadas del historial de sesiones de Claude Code. Las filas de una misma ronda corrían **en paralelo**.
+
+| Fecha | Ronda | Agentes y reparto |
+|-------|-------|-------------------|
+| 17 nov | Casa de subastas | `agent-organizer` hizo el plan. Luego, a la vez: `backend-developer` (libro de órdenes, casado precio-tiempo y transacciones SQLite en `apps/server/src/market.ts`), `frontend-developer` (ventana de la subasta en `ui/market.ts`) y `game-developer` (plaza del mercado en 3D: mostrador, tablón de precios y puestos) |
+| 17 nov | Parques | `game-developer`: aspecto 3D de los cuatro parques de barrio y de sus vecinos, sobre las huellas de colisión de `parks.ts` |
+| 17 nov | Monturas | `game-developer`: rediseño de caballo, corcel, cabra, pantera y escoba, con sus andares |
+| 17 nov | Sonido ambiente | `game-developer`: agua, pájaros, grillos, viento y hojas sintetizados con WebAudio (`world/ambience.ts`) |
+| 17 nov | Dragón (2 en paralelo) | `game-developer` n.º 1: modelo, animación por huesos y aliento de fuego (`models/dragon.ts`, `dragonFx.ts`). `game-developer` n.º 2: silla de montar, sonido e integración en `main.ts` |
+| 18 nov | Enemigos y lago (3 en paralelo) | `game-developer`: animales (lobo, jabalí, araña) · humanoides (bandido, esqueleto, trol) · lago con shader propio y animación de nado |
+| 18 nov | Red (2 en paralelo) | `general-purpose`: servidor con snapshots por radio de visión y campos fijos enviados una sola vez (de unos 160 KB/s a una fracción) · cliente con interpolación y control con el ratón |
+| 18 nov | Arreglo | `general-purpose`: el personaje retrocedía dos pasos al parar (reconciliación de la predicción) |
+| 18 nov | Noche y combate (3 en paralelo) | `general-purpose`: iluminación nocturna y luciérnagas · sensación de golpe (efectos, sonido, dirección del impacto) · mecánicas de combate, IA de enemigos, esquiva y ataques anunciados |
+| 18 nov | Habilidades y oficios (2 en paralelo) | `general-purpose`: efectos de habilidades y elementos (fuego, escarcha, rayo...) · herramientas en la mano, animaciones de faena y pesca con picada |
+| 23 nov | Puerto Escama (2 agentes + sesión principal) | `game-developer`: capital tropical (palacio, plazas, mercado de especias, playa) · `game-developer`: fauna y vida (aves, delfines, vecinos, sonido). Mientras, la sesión principal hacía los barcos de línea |
+| 26 nov | Publicación | `agent-organizer`: plan de limpieza del repositorio y borrador de este README |
+
+En total: 23 encargos a 5 tipos de agente. El resto del juego lo escribió directamente la sesión principal: servidor autoritativo, protocolo, cuentas y administración, misiones, catedral y castillo, progresión, regiones, portales, barcos y despliegue.
+
+### En qué está especializado cada agente
+
+Los agentes con fichero son perfiles de la colección comunitaria [VoltAgent/awesome-claude-code-subagents](https://github.com/VoltAgent/awesome-claude-code-subagents), copiados sin modificar a [`.claude/agents/`](.claude/agents/). Su cabecera fija las herramientas y el modelo (todos usan **Sonnet**).
+
+**Usados en el proyecto:**
+
+| Agente | Especialidad | Herramientas | Por qué se eligió |
+|--------|--------------|--------------|-------------------|
+| [`game-developer`](.claude/agents/game-developer.md) | Sistemas de juego, render gráfico, red multijugador y jugabilidad | Leer, escribir, editar, terminal, buscar | Todo lo visual y sonoro del mundo: modelos, animación, shaders, escenas y audio |
+| [`backend-developer`](.claude/agents/backend-developer.md) | APIs y servicios de servidor robustos y escalables | Leer, escribir, editar, terminal, buscar | Lógica transaccional de la subasta, donde un error duplica o pierde monedas |
+| [`frontend-developer`](.claude/agents/frontend-developer.md) | Aplicaciones de interfaz completas (pensado para React, Vue y Angular) | Leer, escribir, editar, terminal, buscar | Ventana de la subasta; aquí se usó con DOM sin framework |
+| [`agent-organizer`](.claude/agents/agent-organizer.md) | Partir una tarea compleja en subtareas, asignar cada una al agente adecuado y escribir el plan en Markdown | Solo leer, escribir y buscar (sin terminal) | Planificar repartos antes de lanzar varios agentes a la vez |
+| `general-purpose` | Agente genérico que trae Claude Code (no necesita fichero) | Todas | Trabajos que cruzan servidor y cliente (red, combate) y en los que importa más el contexto que el perfil. Usa el mismo modelo que la sesión principal |
+
+**Instalados pero sin usar** (están en el [plan de equipo](docs/PLAN-EQUIPO.md) y se pueden copiar igual):
+
+| Agente | Especialidad |
+|--------|--------------|
+| [`websocket-engineer`](.claude/agents/websocket-engineer.md) | Comunicación en tiempo real con WebSockets a escala |
+| [`typescript-pro`](.claude/agents/typescript-pro.md) | Tipos avanzados y seguridad de tipos de extremo a extremo |
+| [`fullstack-developer`](.claude/agents/fullstack-developer.md) | Funcionalidades que cruzan base de datos, API y cliente |
+| [`ui-designer`](.claude/agents/ui-designer.md) | Diseño visual, sistemas de diseño y componentes |
+| [`performance-engineer`](.claude/agents/performance-engineer.md) | Cuellos de botella en aplicaciones, bases de datos e infraestructura |
+| [`qa-expert`](.claude/agents/qa-expert.md) | Estrategia de calidad y planes de prueba |
+| [`security-engineer`](.claude/agents/security-engineer.md) | Seguridad de infraestructura y controles en CI/CD |
+| [`security-auditor`](.claude/agents/security-auditor.md) | Auditorías de vulnerabilidades, solo lectura (útil contra trampas) |
+| [`devops-engineer`](.claude/agents/devops-engineer.md) | CI/CD, contenedores y despliegues |
+| [`fintech-engineer`](.claude/agents/fintech-engineer.md) | Transacciones con precisión contable (economía del juego) |
+| [`database-optimizer`](.claude/agents/database-optimizer.md) | Consultas lentas e índices |
+| [`postgres-pro`](.claude/agents/postgres-pro.md) | PostgreSQL: rendimiento, réplicas y copias (el juego acabó usando SQLite) |
+| [`knowledge-synthesizer`](.claude/agents/knowledge-synthesizer.md) | Extraer patrones del historial de otros agentes |
+
+### Cómo copiar los agentes a tu proyecto
+
+Un agente es un único fichero Markdown con una cabecera (`name`, `description`, `tools`, `model`) y sus instrucciones. Claude Code los busca en dos sitios:
+
+- `.claude/agents/` dentro de un proyecto: solo para ese proyecto, y se puede versionar con git para todo el equipo.
+- `~/.claude/agents/`: para todos tus proyectos.
+
+**Uno suelto**, descargándolo de este repositorio:
+
+```bash
+mkdir -p .claude/agents
+curl -fsSL -o .claude/agents/game-developer.md \
+  https://raw.githubusercontent.com/Haise232/aetherfall-mmo/main/.claude/agents/game-developer.md
+```
+
+**Todos los de este proyecto** (y las skills de Three.js):
+
+```bash
+git clone --depth 1 https://github.com/Haise232/aetherfall-mmo.git /tmp/valdoria
+mkdir -p .claude/agents .claude/skills
+cp /tmp/valdoria/.claude/agents/*.md .claude/agents/      # o ~/.claude/agents/ para todos tus proyectos
+cp -r /tmp/valdoria/.claude/skills/threejs-* .claude/skills/
+rm -rf /tmp/valdoria
+```
+
+**Desde la colección original**, con más de cien agentes: [VoltAgent/awesome-claude-code-subagents](https://github.com/VoltAgent/awesome-claude-code-subagents).
+
+**Para usarlos**, reinicia Claude Code (o abre `/agents` para ver los cargados) y pídelo por su nombre: *"usa el agente game-developer para hacer el modelo del lobo"*. Claude Code también los elige solo cuando la tarea encaja con su `description`. Para cambiar el modelo o las herramientas de un agente, edita su cabecera.
+
+Consejo, a partir de lo que funcionó aquí: los agentes rinden mejor con un encargo cerrado. Dales qué ficheros son suyos, qué contrato no pueden tocar, cómo probar sin romper nada y qué deben devolver en el informe. Y revisa siempre ese informe antes de darlo por bueno.
 
 ### Cómo se trabajó
 
 1. **Plan y decisiones iniciales**: presupuesto cero, TypeScript estricto, Three.js plano sin React, servidor autoritativo a 20 Hz y npm workspaces ([ADR 001](docs/adr/001-decisiones-iniciales.md)).
-2. **Iteración por funciones**: cada sistema (misiones, catedral, monturas, pasivas, ciclo de día, interiores, oficios, subastas, combate, regiones, barcos...) se añadió en una sesión, con sus reglas puras en `packages/shared` y su comprobación en `tools/bots/`.
-3. **Verificación**: `npm run typecheck` y `npm run build` tras cada cambio importante, guiones de comprobación por sistema, simulación de colisiones y capturas desde un navegador sin interfaz. La bitácora distingue lo verificado de lo que "no se ha probado jugando".
-4. **Documentación viva**: `AGENTS.md` se actualiza con cada sistema nuevo para que la siguiente sesión (o el siguiente colaborador) no pierda contexto.
-5. **Rendimiento medido, no supuesto**: ver `docs/rendimiento.md` y el [ADR 002](docs/adr/002-combate.md).
+2. **Por partes**: el usuario pide una cosa cada vez y la prueba jugando antes de pasar a la siguiente. Cada sistema lleva sus reglas puras en `packages/shared` y su comprobación en `tools/bots/`.
+3. **Verificación**: `npm run typecheck` y `npm run build` tras cada cambio importante, guiones de comprobación por sistema, auditoría de colisiones y capturas desde un navegador sin interfaz. Se separa siempre lo verificado de lo que solo dice el informe de un agente.
+4. **Documentación viva**: [`AGENTS.md`](AGENTS.md) se actualiza con cada sistema nuevo. Es lo primero que lee cualquier agente, así que la siguiente sesión no pierde contexto. Las decisiones con alternativas van en [`docs/adr/`](docs/adr/).
+5. **Rendimiento medido, no supuesto**: ver [`docs/rendimiento.md`](docs/rendimiento.md) y el [ADR 002](docs/adr/002-combate.md).
 
 ---
 
