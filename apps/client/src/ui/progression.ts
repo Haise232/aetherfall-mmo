@@ -2,10 +2,10 @@
 // y para cada casilla (teclas 1–3) sus tres habilidades: la de siempre y dos que se desbloquean con el nivel.
 // Se aprenden y mejoran con puntos (uno por nivel) y se elige cuál llevar equipada. Debajo, la definitiva (tecla 4).
 import {
-  CLASS_RANK_BONUS, CLASS_RANK_LEVELS, CLASS_TITLES, SKILL_SLOTS, START_SKILLS, canRankUp, classOf, classRank, freePoints, lookColor, maxRankOf,
+  ELEMENTS, elementOf, CLASS_RANK_BONUS, CLASS_RANK_LEVELS, CLASS_TITLES, SKILL_SLOTS, START_SKILLS, canRankUp, classOf, classRank, freePoints, lookColor, maxRankOf,
   nextRankText, passiveOf, rankedSkill, skillKey, skillOptions, type InvState, type LookSel, type SkillDef,
 } from "@mmorpg/shared";
-import { passiveIcon, skillIcon } from "./skills";
+import { elementCss, passiveIcon, skillIcon } from "./skills";
 
 const hex = (n: number) => "#" + n.toString(16).padStart(6, "0");
 const num = (n: number) => String(Math.round(n * 100) / 100).replace(".", ",");
@@ -49,8 +49,10 @@ export function createSkillsWindow(onUp: (slot: number, opt: number) => void, on
     const pips = Array.from({ length: max }, (_, k) => `<i class="${k < rank ? "on" : ""}"></i>`).join("");
     const sk = rankedSkill(base, Math.max(1, rank));
     const next = rank >= max ? "Rango máximo." : locked ? `Se desbloquea a nivel ${base.req}.` : rank === 0 ? "Cuesta 1 punto aprenderla." : `Siguiente: ${nextRankText(base, rank)}`;
-    return `<li class="sw-sk${equipped ? " eq" : ""}${rank === 0 ? " off" : ""}${locked ? " locked" : ""}">
+    const elm = ELEMENTS[elementOf(base)];
+    return `<li class="sw-sk${equipped ? " eq" : ""}${rank === 0 ? " off" : ""}${locked ? " locked" : ""}" style="--e:${elementCss(base)}">
       <div class="hd"><span class="ic">${skillIcon(base.kind)}</span><b>${base.name}</b>${equipped && !ult ? '<small class="tag">equipada</small>' : ""}</div>
+      <span class="elt" title="${elm.desc}">${elm.name}${elementOf(base) === "physical" || base.mult === undefined ? "" : ` · ${elm.desc}`}</span>
       <span class="ds">${base.desc}</span>
       ${rank ? `<em>${stats(sk)}</em>` : ""}
       <small class="nx">${next}</small>

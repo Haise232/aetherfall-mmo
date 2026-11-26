@@ -21,7 +21,7 @@ Este documento es un plan. No contiene código del juego. Lo ejecuta quien invoq
 
 ## 2. Inventario de agentes
 
-Se resolvió el directorio `C:\Users\Joaqu\.claude\agents`. El primer `Glob` devolvió 100 de 160 archivos, y un segundo `Glob` con el patrón `[o-z]*.md` listó el resto de los que empiezan por o–z. Confirmé la existencia y la `description` de los agentes que se usan abajo leyendo sus archivos. No los leí todos a fondo.
+Se resolvió el directorio `~/.claude/agents`. El primer `Glob` devolvió 100 de 160 archivos, y un segundo `Glob` con el patrón `[o-z]*.md` listó el resto de los que empiezan por o–z. Confirmé la existencia y la `description` de los agentes que se usan abajo leyendo sus archivos. No los leí todos a fondo.
 
 Agentes usados y por qué:
 

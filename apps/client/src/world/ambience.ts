@@ -286,7 +286,7 @@ function makeEngine(ctx: BaseAudioContext, dest: AudioNode, vol: number, only?: 
 
   const info = { fountain: 0, pond: 0, lake: 0, wind: 0, leaves: 0, crickets: 0, birdRate: 0 };
 
-  function update(dt: number, p: Pos, hour: number, alt: number, camYaw?: number) {
+  function update(dt: number, p: Pos, hour: number, alt: number, camYaw?: number, under = 0) {
     dt = clamp(dt, 0, 0.5);
     if (camYaw !== undefined) yaw = camYaw;
     for (let i = active.length - 1; i >= 0; i--) if (active[i]!.end < ctx.currentTime) active.splice(i, 1);
@@ -321,20 +321,22 @@ function makeEngine(ctx: BaseAudioContext, dest: AudioNode, vol: number, only?: 
     fountain.set(info.fountain, dt, fpan); pondBed.set(info.pond, dt, ppan); lake.set(info.lake, dt, lpan);
 
     // Naturaleza
-    const windLvl = clamp(0.1 + 0.3 * out + 0.9 * high);
+    const windLvl = clamp(0.1 + 0.3 * out + 0.9 * high) * (1 - 0.85 * under);
     info.wind = windLvl * 0.32;
     wind.set(info.wind, dt);
-    info.leaves = clamp(td * 0.9 + park * 0.5 + out * 0.1) * (1 - 0.8 * high) * 0.1;
+    info.leaves = clamp(td * 0.9 + park * 0.5 + out * 0.1) * (1 - 0.8 * high) * 0.1 * (1 - under);
     leaves.set(info.leaves, dt);
-    info.crickets = night * (1 - 0.9 * high) * (0.12 + 0.88 * clamp(out * 0.8 + park * 0.7 + td * 0.4)) * 0.045;
+    info.crickets = night * (1 - 0.9 * high) * (0.12 + 0.88 * clamp(out * 0.8 + park * 0.7 + td * 0.4)) * 0.045 * (1 - under);
     crickets.set(info.crickets, dt);
 
     // Eventos: pájaros
-    const birdsAmt = (day * chorus + 0.05 * night) * (1 - 0.7 * high);
+    const birdsAmt = (day * chorus + 0.05 * night) * (1 - 0.7 * high) * (1 - under);
     info.birdRate = birdsAmt * (0.09 + 0.18 * out + 0.45 * td + 0.3 * park);
     if (poisson(info.birdRate, dt)) launch("birds", 3, birdSong, rnd(-0.8, 0.8), rnd(0.06, 0.14) * (0.6 + 0.4 * (td + park)));
     if (poisson(day * city * (1 - high) * 0.07, dt)) launch("pigeons", 1, pigeon, rnd(-0.7, 0.7), rnd(0.06, 0.1));
-    if (poisson(night * (1 - city * 0.6) * (1 - high) * (0.01 + 0.03 * clamp(td + park + out * 0.5)), dt)) launch("owl", 1, owl, rnd(-0.8, 0.8), rnd(0.04, 0.08));
+    if (poisson(night * (1 - city * 0.6) * (1 - high) * (1 - under) * (0.01 + 0.03 * clamp(td + park + out * 0.5)), dt)) launch("owl", 1, owl, rnd(-0.8, 0.8), rnd(0.04, 0.08));
+    // bajo tierra: gotas que caen de la bóveda
+    if (poisson(under * 0.9, dt)) launch("drips", 2, drop, rnd(-0.8, 0.8), rnd(0.05, 0.12) * under);
 
     // Eventos: estanque y lago
     if (poisson(pl * 0.5, dt)) launch("pond", 2, drop, ppan, 0.14 * pl);
@@ -369,9 +371,9 @@ export function createAmbience() {
 
   return {
     /** Cada fotograma. `pos`: posición del oyente (la cámara); `hour`: hora del juego 0..24; `alt`: altura sobre el suelo del personaje (vuelo en escoba). */
-    update(dt: number, pos: { x: number; y: number; z: number }, hour: number, alt: number, yaw?: number): void {
+    update(dt: number, pos: { x: number; y: number; z: number }, hour: number, alt: number, yaw?: number, under = 0): void {
       if (!eng || !ctx || ctx.state !== "running") return;
-      eng.update(dt, pos, hour, alt, yaw);
+      eng.update(dt, pos, hour, alt, yaw, under);
     },
     /** Volumen general 0..1 (por defecto 0.6). */
     setVolume(v: number): void { vol = clamp(v); eng?.setVolume(vol); },

@@ -1,5 +1,7 @@
 // Guion de pruebas de la casa de subastas: npx tsx tools/bots/market-check.ts
 import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Zone } from "../../apps/server/src/zone";
 import { SqliteStore } from "../../apps/server/src/store";
 import { listFee, saleNet, npcBuyPrice, npcOf, MARKET_RATE_MS, MAX_ORDERS } from "@mmorpg/shared";
@@ -143,7 +145,7 @@ async function main() {
   check("6b conservación tras varias operaciones: lo perdido = tasas + impuestos", taxes === taxSeen && taxSeen > 0, `perdido=${t0 - t1} tasas=${fees} impuestos=${taxes} vistos=${taxSeen}`);
 
   // (9) persistencia en archivo
-  const file = "/tmp/claude-1000/-home-haise-Codigos-aetherfall-mmo/125b65ab-3797-41f0-8765-7e8f2b2be90c/scratchpad/market-check.db";
+  const file = join(tmpdir(), "valdoria-market-check.db");
   for (const s of ["", "-wal", "-shm"]) rmSync(file + s, { force: true });
   const r1 = rig(new SqliteStore(file));
   const S = login(r1, "Vende"), K = login(r1, "Compra");

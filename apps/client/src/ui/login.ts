@@ -97,11 +97,15 @@ export function createLogin(city: string, h: LoginHandlers): Login {
     <dl>
       <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Moverte</dd>
       <dt><kbd>Espacio</kbd></dt><dd>Saltar</dd>
+      <dt><kbd>Shift</kbd> <kbd>Q</kbd></dt><dd>Esquivar: rodada corta; mientras ruedas los golpes no te alcanzan (sal de las zonas rojas)</dd>
+      <dt><kbd>Tab</kbd></dt><dd>Siguiente enemigo: primero los que te atacan</dd>
       <dt><kbd>Ratón</kbd></dt><dd>Arrastra para girar la cámara, rueda para el zoom</dd>
-      <dt><kbd>Clic</kbd></dt><dd>Atacar a un enemigo</dd>
+      <dt><kbd>Clic</kbd></dt><dd>En el suelo: ir hasta ahí · en un enemigo: seleccionarlo (otra vez o clic derecho: atacar)</dd>
+      <dt><kbd>Clic</kbd>+<kbd>Clic der.</kbd></dt><dd>Mantener los dos: avanzar hacia donde mira la cámara</dd>
+      <dt><kbd>V</kbd></dt><dd>Bloquear el ratón para mover la cámara (V otra vez o Esc: soltar)</dd>
       <dt><kbd>1</kbd>–<kbd>4</kbd> <kbd>K</kbd></dt><dd>Habilidades y su progresión</dd>
       <dt><kbd>R</kbd></dt><dd>Montura: caballo, cabra, pantera o, si eres mago, escoba voladora (Espacio sube, Shift baja)</dd>
-      <dt><kbd>E</kbd></dt><dd>Hablar, sentarse o trabajar en tu oficio</dd>
+      <dt><kbd>E</kbd></dt><dd>Hablar, sentarse o trabajar en tu oficio. Trabajando: tirar de la caña cuando pica (también clic) o golpe a ritmo en la zona dorada</dd>
       <dt><kbd>I</kbd><kbd>M</kbd><kbd>Enter</kbd></dt><dd>Inventario, mapa y chat</dd>
     </dl>`;
   document.body.appendChild(el);

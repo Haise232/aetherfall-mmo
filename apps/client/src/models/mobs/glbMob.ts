@@ -34,7 +34,7 @@ export class GlbMob implements MobModel {
   private hits: THREE.AnimationAction[] = [];
   private w = { idle: 1, walk: 0, run: 0 };
   private mats: THREE.MeshStandardMaterial[] = [];
-  private flash = 0; private rec = 0; private dead = false; private atkT = 0; private atkE = -1; private atkD = 1; private t = Math.random() * 10; private dispo = false;
+  private flash = 0; private flashHex = 0xffffff; private rec = 0; private dead = false; private atkT = 0; private atkE = -1; private atkD = 1; private t = Math.random() * 10; private dispo = false;
   private pendingDead = false;
 
   constructor(private spec: GlbSpec) {
@@ -71,7 +71,7 @@ export class GlbMob implements MobModel {
   update(dt: number, speed: number) {
     dt = Math.min(dt, 0.1); this.t += dt;
     // destello y retroceso (también antes de cargar el modelo)
-    if (this.flash > 0 || this.mats[0]?.emissiveIntensity) { this.flash = Math.max(0, this.flash - dt * 6); for (const m of this.mats) { m.emissive.setHex(0xffffff); m.emissiveIntensity = this.flash * 0.7; } }
+    if (this.flash > 0 || this.mats[0]?.emissiveIntensity) { this.flash = Math.max(0, this.flash - dt * 6); for (const m of this.mats) { m.emissive.setHex(this.flashHex); m.emissiveIntensity = Math.min(1, this.flash) * 0.75; } }
     this.rec = Math.max(0, this.rec - dt * 4.5);
     let lz = 0; if (this.atkE >= 0) { this.atkE += dt; const u = this.atkE / this.atkD; if (u >= 1) this.atkE = -1; else lz = Math.sin(Math.PI * Math.min(1, u * 1.3)) * (this.spec.lunge ?? 0); }
     this.inner.position.z = lz - this.rec * 0.18; this.inner.rotation.x = this.rec * 0.1;
@@ -93,7 +93,7 @@ export class GlbMob implements MobModel {
     this.atkD = a.getClip().duration / (this.spec.attackScale ?? 1); this.atkT = this.atkD - 0.12; this.atkE = 0;
   }
   hurt(strong = false) {
-    this.flash = 1; this.rec = strong ? 1.5 : 1;
+    this.flash = strong ? 1.25 : 1; this.flashHex = strong ? 0xffffff : 0xff4a32; this.rec = strong ? 1.5 : 1;
     if (this.hits.length && !this.dead && this.atkT <= 0) { const a = this.hits[(Math.random() * this.hits.length) | 0]!; a.reset().setEffectiveWeight(1).setEffectiveTimeScale(1.2).fadeIn(0.05).play(); a.fadeOut(0.3); }
   }
   setDead(d: boolean) {

@@ -21,12 +21,23 @@ const send = (id: number, msg: ServerMsg) => {
 const store = new SqliteStore(process.env.DB_PATH || undefined);
 // En el servidor real hay que iniciar sesión; ALLOW_GUEST=1 deja entrar sin cuenta (solo para pruebas locales con bots).
 const zone = new Zone(send, store, process.env.ALLOW_GUEST !== "1");
+zone.subTick = true; // tick por reloj (setInterval): la entrada cuenta desde que llega
 if (process.env.ALLOW_GUEST === "1") console.log("AVISO: ALLOW_GUEST=1, se puede entrar sin cuenta.");
 
 // Una sola puerta: HTTP sirve la página compilada y el mismo puerto acepta el WebSocket del juego (en /ws o en /).
 const root = clientDir();
 const http = createHttp(root);
-const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
+// Compresión permessage-deflate: nivel 1 (barato en CPU) y con contexto entre mensajes, porque cada snapshot se
+// parece mucho al anterior (claves y valores repetidos). Mensajes de menos de 256 B van sin comprimir.
+// Desactivable con WS_DEFLATE=0 (para medir o si la CPU se resiente).
+const DEFLATE = process.env.WS_DEFLATE !== "0";
+const wss = new WebSocketServer({
+  noServer: true, maxPayload: 1024,
+  perMessageDeflate: DEFLATE && {
+    threshold: 256, serverNoContextTakeover: false, clientNoContextTakeover: false,
+    zlibDeflateOptions: { level: 1, memLevel: 8 }, zlibInflateOptions: { chunkSize: 16 * 1024 }, concurrencyLimit: 10,
+  },
+});
 const perIp = new Map<string, number>();
 /** IP real del jugador: detrás de Cloudflare llega en CF-Connecting-IP (solo se cree si la conexión viene del propio equipo, que es el túnel). */
 function ipOf(req: import("node:http").IncomingMessage) {

@@ -12,12 +12,12 @@ export const SKILL_SLOTS = 4;
 
 /** Habilidad definitiva (tecla 4) de cada clase y de cada forma bendecida (por nombre de estilo). */
 export const ULTIMATES: Record<ClassId, SkillDef> & Record<string, SkillDef> = {
-  knight: { name: "Carga del estandarte", desc: "Cargas contra un enemigo lejano con el estandarte en alto: golpe enorme que lo aturde.", cd: 28, kind: "charge", range: 12, mult: 2.8, stun: 1.5, anim: "1H_Melee_Attack_Chop" },
-  barbarian: { name: "Terremoto", desc: "Golpeas el suelo con tal fuerza que dañas y derribas a todos los enemigos cercanos.", cd: 28, kind: "aoe", radius: 6, mult: 2.6, stun: 1.5, anim: "2H_Melee_Attack_Spinning" },
-  mage: { name: "Lluvia de meteoros", desc: "Haces caer fuego del cielo sobre todos los enemigos que te rodean.", cd: 30, kind: "aoe", radius: 7, mult: 2.5, stun: 1, anim: "Spellcast_Long" },
-  rogue: { name: "Danza de cuchillas", desc: "Un torbellino de cuchilladas alcanza a todos los enemigos a tu alrededor.", cd: 24, kind: "aoe", radius: 4.5, mult: 2.6, anim: "Dualwield_Melee_Attack_Slice" },
-  "Paladín": { name: "Juicio divino", desc: "La luz de la diosa estalla a tu alrededor: daña, aturde y te cura un 20 %.", cd: 30, kind: "aoe", radius: 6, mult: 2.8, stun: 2, heal: 0.2, anim: "1H_Melee_Attack_Slice_Horizontal" },
-  "Mago de la Luz": { name: "Juicio solar", desc: "Un sol en miniatura arrasa a los enemigos cercanos y te cura un 20 %.", cd: 30, kind: "aoe", radius: 8, mult: 2.8, heal: 0.2, anim: "Spellcast_Long" },
+  knight: { name: "Carga del estandarte", desc: "Cargas contra un enemigo lejano con el estandarte en alto: golpe enorme que lo aturde.", cd: 28, kind: "charge", range: 12, mult: 2.8, stun: 1.5, anim: "1H_Melee_Attack_Chop", element: "physical" },
+  barbarian: { name: "Terremoto", desc: "Golpeas el suelo con tal fuerza que dañas y derribas a todos los enemigos cercanos.", cd: 28, kind: "aoe", radius: 6, mult: 2.6, stun: 1.5, anim: "2H_Melee_Attack_Spinning", element: "physical", vfx: "slam" },
+  mage: { name: "Lluvia de meteoros", desc: "Haces caer fuego del cielo sobre todos los enemigos que te rodean y los deja ardiendo.", cd: 30, kind: "aoe", radius: 7, mult: 2.2, stun: 1, anim: "Spellcast_Long", element: "fire" },
+  rogue: { name: "Danza de cuchillas", desc: "Un torbellino de cuchilladas alcanza a todos los enemigos a tu alrededor.", cd: 24, kind: "aoe", radius: 4.5, mult: 2.6, anim: "Dualwield_Melee_Attack_Slice", element: "physical" },
+  "Paladín": { name: "Juicio divino", desc: "La luz de la diosa estalla a tu alrededor: daña, aturde y te cura un 20 %.", cd: 30, kind: "aoe", radius: 6, mult: 2.8, stun: 2, heal: 0.2, anim: "1H_Melee_Attack_Slice_Horizontal", element: "light" },
+  "Mago de la Luz": { name: "Juicio solar", desc: "Un sol en miniatura arrasa a los enemigos cercanos y te cura un 20 %.", cd: 30, kind: "aoe", radius: 8, mult: 2.8, heal: 0.2, anim: "Spellcast_Long", element: "light" },
 };
 
 // ---- Habilidades alternativas: cada casilla (1–3) tiene la de siempre y dos más que se desbloquean ----
@@ -25,36 +25,37 @@ export const ULTIMATES: Record<ClassId, SkillDef> & Record<string, SkillDef> = {
 export type AltSkill = SkillDef & { req: number };
 export const ALT_SKILLS: Record<ClassId, [AltSkill[], AltSkill[], AltSkill[]]> = {
   knight: [
-    [{ name: "Estocada", desc: "Una estocada certera y rápida.", cd: 6, kind: "strike", range: 3, mult: 2.0, anim: "1H_Melee_Attack_Stab", req: 3 },
-     { name: "Lanza arrojadiza", desc: "Arrojas una lanza contra un enemigo lejano.", cd: 7, kind: "strike", range: 10, mult: 1.5, anim: "Throw", req: 8 }],
-    [{ name: "Segundo aliento", desc: "Recuperas el aliento y un 25 % de tu vida.", cd: 18, kind: "heal", heal: 0.25, anim: "Cheer", req: 3 },
-     { name: "Grito de batalla", desc: "Durante 5 s haces un 50 % más de daño.", cd: 20, kind: "buff", buff: "rage", dur: 5, anim: "Cheer", req: 8 }],
-    [{ name: "Carga", desc: "Cargas contra un enemigo lejano y lo aturdes 1 s.", cd: 12, kind: "charge", range: 10, mult: 1.4, stun: 1, anim: "Block_Attack", req: 3 },
-     { name: "Pisotón", desc: "Haces temblar el suelo: aturdes 2,5 s a los enemigos cercanos.", cd: 14, kind: "aoe", radius: 3.5, mult: 0.8, stun: 2.5, anim: "Unarmed_Melee_Attack_Kick", req: 8 }],
+    [{ name: "Estocada", desc: "Una estocada certera y rápida.", cd: 6, kind: "strike", range: 3, mult: 2.0, anim: "1H_Melee_Attack_Stab", element: "physical", req: 3 },
+     { name: "Lanza arrojadiza", desc: "Arrojas una lanza contra un enemigo lejano.", cd: 7, kind: "strike", range: 10, mult: 1.5, anim: "Throw", element: "physical", req: 8 }],
+    [{ name: "Segundo aliento", desc: "Recuperas el aliento y un 25 % de tu vida.", cd: 18, kind: "heal", heal: 0.25, anim: "Cheer", element: "physical", req: 3 },
+     { name: "Grito de batalla", desc: "Durante 5 s haces un 50 % más de daño.", cd: 20, kind: "buff", buff: "rage", dur: 5, anim: "Cheer", element: "physical", req: 8 }],
+    [{ name: "Carga", desc: "Cargas contra un enemigo lejano y lo aturdes 1 s.", cd: 12, kind: "charge", range: 10, mult: 1.4, stun: 1, anim: "Block_Attack", element: "physical", req: 3 },
+     { name: "Pisotón", desc: "Haces temblar el suelo: aturdes 2,5 s a los enemigos cercanos.", cd: 14, kind: "aoe", radius: 3.5, mult: 0.8, stun: 2.5, anim: "Unarmed_Melee_Attack_Kick", element: "physical", vfx: "slam", req: 8 }],
   ],
   barbarian: [
-    [{ name: "Embestida", desc: "Te lanzas contra un enemigo lejano.", cd: 9, kind: "charge", range: 9, mult: 1.6, anim: "2H_Melee_Attack_Chop", req: 3 },
-     { name: "Hacha arrojadiza", desc: "Lanzas un hacha de mano a un enemigo lejano.", cd: 6, kind: "strike", range: 10, mult: 1.5, anim: "Throw", req: 8 }],
-    [{ name: "Rugido", desc: "Un rugido que aturde 2 s a los enemigos cercanos.", cd: 14, kind: "aoe", radius: 5, mult: 0.6, stun: 2, anim: "Cheer", req: 3 },
-     { name: "Golpe sísmico", desc: "Golpe brutal contra el suelo que daña a los enemigos muy cercanos.", cd: 12, kind: "aoe", radius: 3.5, mult: 2.0, anim: "2H_Melee_Attack_Slice", req: 8 }],
-    [{ name: "Piel de oso", desc: "Durante 5 s recibes menos de la mitad del daño.", cd: 18, kind: "buff", buff: "guard", dur: 5, anim: "Block", req: 3 },
-     { name: "Festín", desc: "Un buen trago y un trozo de carne: recuperas un 30 % de tu vida.", cd: 20, kind: "heal", heal: 0.3, anim: "Use_Item", req: 8 }],
+    [{ name: "Embestida", desc: "Te lanzas contra un enemigo lejano.", cd: 9, kind: "charge", range: 9, mult: 1.6, anim: "2H_Melee_Attack_Chop", element: "physical", req: 3 },
+     { name: "Hacha arrojadiza", desc: "Lanzas un hacha de mano a un enemigo lejano.", cd: 6, kind: "strike", range: 10, mult: 1.5, anim: "Throw", element: "physical", req: 8 }],
+    [{ name: "Rugido", desc: "Un rugido que aturde 2 s a los enemigos cercanos.", cd: 14, kind: "aoe", radius: 5, mult: 0.6, stun: 2, anim: "Cheer", element: "physical", vfx: "slam", req: 3 },
+     { name: "Golpe sísmico", desc: "Golpe brutal contra el suelo que daña a los enemigos muy cercanos.", cd: 12, kind: "aoe", radius: 3.5, mult: 2.0, anim: "2H_Melee_Attack_Slice", element: "physical", vfx: "slam", req: 8 }],
+    [{ name: "Piel de oso", desc: "Durante 5 s recibes menos de la mitad del daño.", cd: 18, kind: "buff", buff: "guard", dur: 5, anim: "Block", element: "physical", req: 3 },
+     { name: "Festín", desc: "Un buen trago y un trozo de carne: recuperas un 30 % de tu vida.", cd: 20, kind: "heal", heal: 0.3, anim: "Use_Item", element: "physical", req: 8 }],
   ],
   mage: [
-    [{ name: "Bola de fuego", desc: "Una bola de fuego que golpea fuerte desde lejos.", cd: 7, kind: "strike", range: 12, mult: 2.4, anim: "Spellcast_Shoot", req: 3 },
-     { name: "Rayo de hielo", desc: "Congela 1,5 s al objetivo desde muy lejos.", cd: 8, kind: "strike", range: 14, mult: 1.4, stun: 1.5, anim: "Spellcast_Shoot", req: 8 }],
-    [{ name: "Llamarada", desc: "Un anillo de fuego daña a los enemigos cercanos.", cd: 10, kind: "aoe", radius: 5, mult: 1.8, anim: "Spellcast_Raise", req: 3 },
-     { name: "Tormenta", desc: "Relámpagos que alcanzan a los enemigos en un radio enorme.", cd: 12, kind: "aoe", radius: 8, mult: 1.0, anim: "Spellcast_Long", req: 8 }],
-    [{ name: "Escudo de maná", desc: "Durante 4 s recibes menos de la mitad del daño.", cd: 16, kind: "buff", buff: "guard", dur: 4, anim: "Spellcast_Raise", req: 3 },
-     { name: "Meditación", desc: "Recuperas un 30 % de tu vida.", cd: 20, kind: "heal", heal: 0.3, anim: "Spellcast_Long", req: 8 }],
+    [{ name: "Bola de fuego", desc: "Una bola de fuego que golpea fuerte desde lejos y deja al objetivo ardiendo.", cd: 7, kind: "strike", range: 12, mult: 2.0, anim: "Spellcast_Shoot", element: "fire", req: 3 },
+     { name: "Rayo de hielo", desc: "Congela 1,5 s al objetivo desde muy lejos y luego lo ralentiza.", cd: 8, kind: "strike", range: 14, mult: 1.4, stun: 1.5, anim: "Spellcast_Shoot", element: "frost", req: 8 }],
+    [{ name: "Llamarada", desc: "Un anillo de fuego daña y prende a los enemigos cercanos.", cd: 10, kind: "aoe", radius: 5, mult: 1.5, anim: "Spellcast_Raise", element: "fire", req: 3 },
+     // (sustituye a «Tormenta», área de 8 m ×1,0: misma casilla y opción, así los rangos guardados en s1o2 se conservan)
+     { name: "Cadena de relámpagos", desc: "Un relámpago alcanza al objetivo y salta a 2 enemigos cercanos más.", cd: 11, kind: "strike", range: 12, mult: 1.4, anim: "Spellcast_Shoot", element: "lightning", req: 8 }],
+    [{ name: "Escudo de maná", desc: "Durante 4 s recibes menos de la mitad del daño.", cd: 16, kind: "buff", buff: "guard", dur: 4, anim: "Spellcast_Raise", element: "arcane", req: 3 },
+     { name: "Meditación", desc: "Recuperas un 30 % de tu vida.", cd: 20, kind: "heal", heal: 0.3, anim: "Spellcast_Long", element: "arcane", req: 8 }],
   ],
   rogue: [
-    [{ name: "Cuchillo arrojadizo", desc: "Lanzas un cuchillo a un enemigo lejano.", cd: 5, kind: "strike", range: 10, mult: 1.4, anim: "Throw", req: 3 },
-     { name: "Golpe bajo", desc: "Un golpe a traición que aturde 2 s.", cd: 8, kind: "strike", range: 3, mult: 1.2, stun: 2, anim: "Unarmed_Melee_Attack_Kick", req: 8 }],
-    [{ name: "Voltereta", desc: "Ruedas 6 m hacia delante.", cd: 7, kind: "blink", range: 6, anim: "Dodge_Forward", req: 3 },
-     { name: "Asalto", desc: "Saltas sobre un enemigo lejano con un golpe doble.", cd: 12, kind: "charge", range: 9, mult: 2.0, anim: "Dualwield_Melee_Attack_Chop", req: 8 }],
-    [{ name: "Hoja envenenada", desc: "Durante 6 s haces un 50 % más de daño.", cd: 18, kind: "buff", buff: "rage", dur: 6, anim: "Use_Item", req: 3 },
-     { name: "Abanico de cuchillas", desc: "Lanzas cuchillas en todas direcciones.", cd: 10, kind: "aoe", radius: 4, mult: 1.4, anim: "Throw", req: 8 }],
+    [{ name: "Cuchillo arrojadizo", desc: "Lanzas un cuchillo a un enemigo lejano.", cd: 5, kind: "strike", range: 10, mult: 1.4, anim: "Throw", element: "physical", req: 3 },
+     { name: "Golpe bajo", desc: "Un golpe a traición que aturde 2 s.", cd: 8, kind: "strike", range: 3, mult: 1.2, stun: 2, anim: "Unarmed_Melee_Attack_Kick", element: "physical", req: 8 }],
+    [{ name: "Voltereta", desc: "Ruedas 6 m hacia delante.", cd: 7, kind: "blink", range: 6, anim: "Dodge_Forward", element: "shadow", req: 3 },
+     { name: "Asalto", desc: "Saltas sobre un enemigo lejano con un golpe doble.", cd: 12, kind: "charge", range: 9, mult: 2.0, anim: "Dualwield_Melee_Attack_Chop", element: "physical", req: 8 }],
+    [{ name: "Hoja envenenada", desc: "Durante 6 s haces un 50 % más de daño.", cd: 18, kind: "buff", buff: "rage", dur: 6, anim: "Use_Item", element: "shadow", req: 3 },
+     { name: "Abanico de cuchillas", desc: "Lanzas cuchillas en todas direcciones.", cd: 10, kind: "aoe", radius: 4, mult: 1.4, anim: "Throw", element: "physical", req: 8 }],
   ],
 };
 

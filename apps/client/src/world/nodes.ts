@@ -110,6 +110,31 @@ export function createGatherNodes(scene: THREE.Scene) {
 
   applyDown(); dirty = false; // crea los colores por instancia antes del primer dibujado
 
+  // --- golpes de faena: la mata se agita (y sus flores) y los cristales de la veta tiemblan ---
+  const pokes = new Map<number, { t0: number; power: number }>();
+  let clock = 0;
+  const nodeById = new Map(GATHER_NODES.map(n => [n.id, n]));
+  /** Matriz de reposo (o agitada: `sway` rad de inclinación, `sq` aplastamiento) de un punto en su malla. */
+  const place = (n: GatherNode, sway = 0, dir = 0, sq = 0) => {
+    dummy.position.set(n.x, 0, n.z); dummy.rotation.set(0, hash(n.id) * 6.28, 0);
+    dummy.scale.setScalar(n.kind === "ore" ? 0.95 + hash(n.id + 3) * 0.35 : 1);
+    if (sway || sq) { dummy.rotateOnWorldAxis(new THREE.Vector3(Math.cos(dir), 0, Math.sin(dir)), sway); dummy.scale.y *= 1 - sq; dummy.scale.x *= 1 + sq * 0.5; dummy.scale.z *= 1 + sq * 0.5; }
+    dummy.updateMatrix(); return dummy.matrix;
+  };
+  function shake(t: number) {
+    for (const [id, pk] of pokes) {
+      const n = nodeById.get(id)!, i = indexOf.get(id)!, age = t - pk.t0, done = age > 0.9;
+      const dec = done ? 0 : Math.exp(-age * 5) * pk.power, w = Math.sin(age * 28) * dec;
+      if (n.kind === "herb") {
+        bushes.setMatrixAt(i, place(n, w * 0.22, pk.t0 * 7, Math.max(0, w) * 0.12)); bushes.instanceMatrix.needsUpdate = true;
+        if (!down.has(id)) { blooms.setMatrixAt(i, place(n, w * 0.3, pk.t0 * 7)); blooms.instanceMatrix.needsUpdate = true; }
+      } else if (n.kind === "ore" && !down.has(id)) {
+        crystals.setMatrixAt(i, place(n, w * 0.05, pk.t0 * 5, -Math.abs(w) * 0.12)); crystals.instanceMatrix.needsUpdate = true;
+      }
+      if (done) pokes.delete(id);
+    }
+  }
+
   return {
     nodes: GATHER_NODES,
     /** Puntos agotados según el servidor. */
@@ -128,8 +153,12 @@ export function createGatherNodes(scene: THREE.Scene) {
     richOf(id: number) { return rich.get(id) ?? 0; },
     /** Tipo de recurso de tu oficio (para los destellos). */
     setMine(kind: GatherKind | undefined) { myKind = kind; },
+    /** Golpe de faena en un punto (la mata se agita, la veta tiembla). `power` 0..1,5. */
+    poke(id: number, power = 1) { if (nodeById.has(id)) pokes.set(id, { t0: clock, power }); },
     update(t: number) {
+      clock = t;
       if (dirty) { applyDown(); dirty = false; }
+      if (pokes.size) shake(t);
       // ondas y aletas de los bancos de peces
       fish.forEach((n, i) => {
         const off = down.has(n.id);

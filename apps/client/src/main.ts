@@ -1,20 +1,24 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import type { ClientMsg, EntityState, InvState, ServerMsg, Slot } from "@mmorpg/shared";
-import { MARKET_RANGE, fmtCoins } from "@mmorpg/shared";
-import { GATHER, GATHER_NODES, RARITIES, gatherOfJob, gatherTime, rarityOf, type GatherKind } from "@mmorpg/shared";
+import type { ClientMsg, EntityState, GameEvent, InvState, ServerMsg, Slot } from "@mmorpg/shared";
+import { DODGE, dodgeStep } from "@mmorpg/shared";
+import { MARKET_RANGE, TICK_MS, clampFlyY, clampXZ, fmtCoins, mergeEntity, undergroundAt } from "@mmorpg/shared";
+import { BOAT_BOW, BOAT_BEAM, SHOPS, SHOP_RANGE, ISLES_REGION_X, boatFits, gateOf, isBoat, type BoatId } from "@mmorpg/shared";
+import { GATHER, GATHER_NODES, RARITIES, gatherOfJob, gatherTime, hasRhythm, rarityOf, type GatherKind } from "@mmorpg/shared";
 import { START_SKILLS, equippedSkills, freePoints, rankedSkill, skillByKey } from "@mmorpg/shared";
 import type { CharSummary } from "@mmorpg/shared";
 import { DISTRICTS, SEATS, SEAT_RANGE, TOWNSFOLK_SEATS, districtAt, type DistrictId } from "@mmorpg/shared";
 import { createGatherNodes } from "./world/nodes";
 import { createGatherBar } from "./ui/gather";
+import { createGatherFx } from "./world/gatherFx";
+import { createGatherSound } from "./world/gatherSound";
 import { createInventory } from "./ui/inventory";
 import { createSkillsWindow } from "./ui/progression";
 import { createTopbar } from "./ui/topbar";
 import { createAdminPanel } from "./ui/admin";
 import { createWorldBanner } from "./ui/worldEvents";
 import { rayBlockDist } from "@mmorpg/shared";
-import { INTERIOR_ROOMS, CITY_NAME, FLY, GODDESS_STATUE, PRAY_RANGE, ITEMS, mobOf, NPCS, PLAYER, QUESTS, TALK_RANGE, classOf, inSafeZone, isBlessed, jobOf, lookColor, MOUNTS, SWIM, inWater, mountOf, npcOf, passiveOf, questOf, resolveCollisions, skillsOf, styleOf } from "@mmorpg/shared";
+import { INTERIOR_ROOMS, CITY_NAME, FLY, GODDESS_STATUE, PRAY_RANGE, ITEMS, mobOf, NPCS, PLAYER, QUESTS, TALK_RANGE, classOf, inSafeZone, isBlessed, jobOf, lookColor, MOUNTS, SWIM, inWater, mountOf, npcOf, passiveOf, questOf, questStep, npcsWithOffers, offersOf, turnInOf, type QuestStep, resolveCollisions, skillsOf, styleOf } from "@mmorpg/shared";
 import { createMobModel, type MobModel } from "./models/mobs";
 import { Character, playerLook, preloadCharacters } from "./models/character";
 import { Broom } from "./models/broom";
@@ -23,7 +27,17 @@ import { Dragon, createLair, preloadDragon } from "./models/dragon";
 import { DragonSaddle } from "./models/dragonSaddle";
 import { createDragonSound, type DragonSrc } from "./world/dragonSound";
 import { buildLobby } from "./world/lobby";
+import { buildDeepforge } from "./world/deepforge";
+import { createPortals } from "./world/portals";
+import { createCastleRooms } from "./world/castleRooms";
+import { createGrass } from "./world/grass";
+import { createIsles } from "./world/isles";
+import { createBoat, type BoatModel } from "./models/boats";
+import { createShop } from "./ui/shop";
+import type { Lake } from "./world/lake";
 import { createSky } from "./world/sky";
+import { createNightLights } from "./world/nightLights";
+import { createFireflies } from "./world/fireflies";
 import { buildLife } from "./world/life";
 import "@fontsource-variable/grenze-gotisch";
 import "@fontsource/alegreya-sans/400.css";
@@ -36,16 +50,25 @@ import { createLogin } from "./ui/login";
 import { createCreator } from "./ui/create";
 import { createSkillBar } from "./ui/skills";
 import { createTargetFrame } from "./ui/target";
-import { createFx } from "./world/fx";
+import { createFx, type ImpactKind } from "./world/fx";
+import { createCombatSound, type CombatSfx } from "./world/combatSound";
+import { createHitDir } from "./ui/hitDir";
 import { createNpcs, type NpcMark } from "./world/npcs";
 import { createBubble } from "./world/bubble";
-import { createQuestUi } from "./ui/quest";
+import { createQuestUi, type TalkContext, type TrackEntry } from "./ui/quest";
 import { createMarket } from "./ui/market";
 import { createMarket as createMarketWorld } from "./world/market";
 import { createParks } from "./world/parks";
 import { createMountSound } from "./world/mountSound";
 import { createAmbience } from "./world/ambience";
 import { createSwimFx } from "./world/swimFx";
+import { createTelegraphs } from "./world/telegraph";
+import { createSpellFx, type StatusView } from "./world/spellFx";
+import { ELEMENTS, type ElementId } from "@mmorpg/shared";
+import { SHIP, SHIP_LINES, aboardShip, carryPoint, shipConstrain, shipPoses, shipTurn, stopPlace, type ShipPose } from "@mmorpg/shared";
+import { createShips } from "./world/ships";
+import { createIsleLife } from "./world/isleLife";
+import { createIsleSound } from "./world/isleSound";
 const minimap = createMinimap();
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -69,10 +92,61 @@ addEventListener("resize", resize); resize();
 void preloadCharacters(); void preloadDragon();
 createLair(scene); // guarida del dragón (claro quemado con rocas y huesos)
 const lobby = buildLobby(scene);
-const swimFx = createSwimFx(scene, lobby.lake); lobby.onSplash(swimFx);
+// Aldamar (el mar y sus islas) se construye la primera vez que te acercas; el agua (ondas, color de las gotas) es la del
+// lago en Valdoria y la del mar allí: swimFx y gatherFx usan este intermediario.
+const isles = createIsles(scene, lobby.lights.sun, lobby.lights.hemi);
+const inSea = (x: number) => x > ISLES_REGION_X;
+const water: Lake = {
+  ripple: (x, z, amp) => (inSea(x) ? isles : lobby.lake).ripple(x, z, amp),
+  get tone() { return (inSea(camera.position.x) ? isles : lobby.lake).tone; },
+  level: t => (inSea(camera.position.x) ? isles : lobby.lake).level(t),
+  update: () => {},
+};
+const ships = createShips(scene, water); // barcos de línea de Aldamar (horario en shared/ships.ts)
+const isleLife = createIsleLife(scene, water); // fauna y vecinos de Aldamar (solo visual, en cada cliente)
+const isleSound = createIsleSound(); // oleaje, gaviotas, loros, ranas... (solo en Aldamar)
+// Aviso de los barcos de línea (arriba): a bordo, adónde vas y cuánto falta; en un embarcadero, cuándo sale o llega.
+const shipEl = document.createElement("div"); shipEl.id = "shipinfo"; shipEl.hidden = true; document.body.append(shipEl);
+let shipInfoAt = 0;
+const mmss = (s: number) => { s = Math.max(0, Math.ceil(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+/** Segundos hasta que el barco `li` atraque en su parada `k` (busca hacia delante en pasos de 1 s). */
+function shipArrives(li: number, k: number, ms: number) {
+  for (let s = 0; s < 1200; s++) { const p = shipPoses(ms + s * 1000)[li]!; if (p.docked === k) return s; }
+  return Infinity;
+}
+function shipInfo(now: number, me: View) {
+  if (now - shipInfoAt < 250) return;
+  shipInfoAt = now;
+  const ms = shipClock(now), sp = shipNow ?? shipPoses(ms), x = me.group.position.x, z = me.group.position.z;
+  let html = "";
+  if (myShip >= 0) {
+    const p = sp[myShip]!, l = SHIP_LINES[myShip]!;
+    html = p.docked >= 0
+      ? `<strong>A bordo de ${l.ship}</strong><span>Zarpa hacia ${stopPlace(l.stops[p.to]!.id)} en ${mmss(p.eta)}</span>`
+      : `<strong>A bordo de ${l.ship}</strong><span>Rumbo a ${stopPlace(l.stops[p.to]!.id)} · llegada en ${mmss(p.eta)}</span>`;
+  } else if (!me.state.dead && !me.state.boat) {
+    const rows: string[] = [];
+    SHIP_LINES.forEach((l, li) => l.stops.forEach((st, k) => {
+      if (Math.hypot(x - st.x, z - st.z) > 26) return;
+      const p = sp[li]!;
+      if (p.docked === k) rows.push(`<span><b>${l.ship}</b> → ${stopPlace(l.stops[(k + 1) % l.stops.length]!.id)} · zarpa en ${mmss(p.eta)}</span>`);
+      else rows.push(`<span><b>${l.ship}</b> · llega en ${mmss(shipArrives(li, k, ms))}</span>`);
+    }));
+    if (rows.length) html = `<strong>Barcos de línea</strong>${rows.join("")}`;
+  }
+  if (html !== shipEl.innerHTML) shipEl.innerHTML = html;
+  shipEl.hidden = !html;
+}
+const swimFx = createSwimFx(scene, water); lobby.onSplash(swimFx);
+const portals = createPortals(scene); // portales de viaje y el orrery de la Sala de los Portales
+createCastleRooms(scene); // Sala de los Portales y Biblioteca Real (alas del patio del castillo)
+const grass = createGrass(scene); // matas de hierba alrededor de la cámara
 const life = buildLife(scene);
 // Cielo con sol, luna, estrellas y nubes, y ciclo de día y noche (la misma hora para todos).
+const deepforge = buildDeepforge(scene); // Forjahonda: montaña, túnel y ciudad bajo tierra
 const sky = createSky(scene, lobby.lights);
+const nightLights = createNightLights(scene); // charcos de luz de farolas, halos y linterna del jugador
+const fireflies = createFireflies(scene);
 const clockEl = $("mm-time");
 let clockShown = "";
 /** "14:20 · Tarde": hora del juego redondeada a 10 minutos. */
@@ -85,6 +159,8 @@ function clockText(h: number) {
 
 // ---- Entidades ----
 interface View {
+  deck?: number; // altura de la cubierta del barco de línea en que va (0 en tierra), suavizada
+  onShip?: number; // barco de línea en que se le dibuja (-1 ninguno)
   group: THREE.Group; // posición en el mundo
   rot: THREE.Group; // orientación (yaw) y altura de salto
   body: THREE.Mesh; // volumen para picking
@@ -96,9 +172,7 @@ interface View {
   player?: Character;
   label?: THREE.Sprite; labelText?: string;
   bubble?: ReturnType<typeof createBubble>; // último mensaje de chat sobre la cabeza
-  actT?: number; // seg hasta repetir la animación de faena
   turnRate?: number; prevHeading?: number; // velocidad de giro (rad/s): la montura se inclina en las curvas
-  line?: THREE.Line; // sedal mientras pesca
   aura?: THREE.Mesh; // anillo a los pies mientras dura un efecto
   tx: number; tz: number; state: EntityState;
   heading: number; // rad, 0 = +Z
@@ -116,9 +190,58 @@ interface View {
   mount?: number; // 0 a pie · 1 montado (transición animada)
   sw?: number; // 0 en tierra, 1 nadando (suave): baja etiquetas y barras con el cuerpo hundido
   seatY?: number; // cuánto se eleva el jinete sobre una montura de tierra
+  boat?: BoatModel; boatId?: BoatId; wakeT?: number; // barca en la que navega (y última onda de su estela)
   bank?: number; // alabeo al girar volando
+  samples: Sample[]; // posiciones recibidas (hora del servidor) para interpolar a los demás
+  iry: number; // orientación interpolada
+  ex: number; ez: number; // desvío visual que se disipa (al llegar un snapshot tras extrapolar)
 }
 const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+
+// ---- Interpolación de los demás ----
+// Cada vista guarda las posiciones recibidas con su hora del servidor (tick·TICK_MS) y se dibuja INTERP_MS en el pasado,
+// entre las dos muestras que rodean ese instante: así no acelera ni se para cuando los snapshots llegan a trompicones
+// (normal por TCP y el túnel). Si se acaba el búfer, extrapola como mucho EXTRAP_MS y luego se queda quieta.
+interface Sample { t: number; x: number; z: number; ry: number }
+const INTERP_MS = 100, EXTRAP_MS = 100, TELEPORT = 8; // a más de TELEPORT m entre muestras: salta sin interpolar
+// Desfase reloj local − reloj del servidor: la llegada más rápida vista (la de menos retraso), con una deriva lenta
+// hacia arriba para no quedarse anclado a un valor viejo si la red empeora o los relojes se separan.
+let clockOff: number | undefined, clockAt = 0;
+function syncClock(tick: number, arrive: number) {
+  const s = arrive - tick * TICK_MS;
+  if (clockOff === undefined || Math.abs(s - clockOff) > 2000) clockOff = s; // la primera vez o el servidor se reinició
+  else { clockOff += Math.max(0, arrive - clockAt) * 0.004; if (s < clockOff) clockOff = s; } // deriva: 4 ms por segundo
+  clockAt = arrive;
+}
+/** Instante (hora del servidor, ms) que se dibuja ahora para los demás. */
+const renderTime = (now: number) => now - (clockOff ?? now) - INTERP_MS;
+/** Hora del servidor ahora (ms): la de los barcos de línea con la que se predice a quien va a bordo (clockOff ya
+ * lleva dentro el retardo de ida mínimo, que se descuenta con medio rtt). */
+const shipClock = (now: number) => now - (clockOff ?? now) + rtt / 2;
+const ip = { x: 0, z: 0, ry: 0 };
+/** Deja en `ip` la posición y orientación de las muestras en el instante rt (y descarta las ya pasadas). */
+function sampleAt(s: Sample[], rt: number) {
+  while (s.length > 2 && s[1]!.t <= rt) s.shift();
+  const a = s[0]!, b = s[1];
+  if (!b || rt <= a.t) { ip.x = a.x; ip.z = a.z; ip.ry = a.ry; return; }
+  const jump = Math.hypot(b.x - a.x, b.z - a.z) > TELEPORT || b.t <= a.t;
+  if (rt <= b.t) {
+    if (jump) { ip.x = a.x; ip.z = a.z; ip.ry = a.ry; return; }
+    const k = (rt - a.t) / (b.t - a.t);
+    ip.x = a.x + (b.x - a.x) * k; ip.z = a.z + (b.z - a.z) * k; ip.ry = a.ry + angDiff(a.ry, b.ry) * k;
+    return;
+  }
+  // sin muestra nueva todavía: sigue con la última velocidad un momento
+  const e = jump ? 0 : Math.min(rt - b.t, EXTRAP_MS) / (b.t - a.t);
+  ip.x = b.x + (b.x - a.x) * e; ip.z = b.z + (b.z - a.z) * e; ip.ry = b.ry;
+}
+/** Segundos que se ve un cadáver: las criaturas que se desuellan siguen ahí hasta poco antes de reaparecer (mientras
+ * no estén desolladas), para que se pueda desollar lo que se ve; el resto, 3 s. */
+function corpseSecs(st: EntityState) {
+  if (st.kind !== "mob") return 3;
+  const md = mobOf(st.mob);
+  return md.skin && !st.skinned ? Math.max(3, md.respawnSec - 1) : 3;
+}
 const views = new Map<number, View>();
 let myId = -1;
 const barBg = new THREE.PlaneGeometry(1.3, 0.22), barFg = new THREE.PlaneGeometry(1.2, 0.13);
@@ -148,9 +271,23 @@ function wireDragon(d: Dragon, src: () => DragonSrc) {
   d.onRoar = () => { const [x, y, z] = at(); dragonSound.play("roar", src(), x, y + d.seat, z); };
   d.onBreath = () => { const [x, y, z] = at(); dragonSound.play("breath", src(), x, y + d.seat, z); };
 }
-function upsert(e: EntityState) {
+function upsert(e: EntityState, tick: number, arrive: number) {
   let v = views.get(e.id);
-  if (!v) {
+  const st = tick * TICK_MS;
+  if (v) {
+    if (e.id === myId) reconcile(e, arrive, st);
+    else {
+      // nueva muestra; si se estaba extrapolando, el salto que provoca se reparte (ex, ez) en vez de verse de golpe
+      const s = v.samples, rt = renderTime(arrive);
+      sampleAt(s, rt); const bx = ip.x, bz = ip.z;
+      const last = s[s.length - 1]!;
+      if (st > last.t) s.push({ t: st, x: e.x, z: e.z, ry: e.ry }); else if (st === last.t) { last.x = e.x; last.z = e.z; last.ry = e.ry; }
+      while (s.length > 40) s.shift();
+      sampleAt(s, rt);
+      const ex = v.ex + bx - ip.x, ez = v.ez + bz - ip.z;
+      if (Math.hypot(ex, ez) < 2) { v.ex = ex; v.ez = ez; } else { v.ex = 0; v.ez = 0; }
+    }
+  } else {
     const group = new THREE.Group();
     const rot = new THREE.Group();
     let body: THREE.Mesh, wolf: MobModel | undefined, player: Character | undefined;
@@ -178,9 +315,10 @@ function upsert(e: EntityState) {
     rot.rotation.order = "YXZ"; // primero el rumbo, luego la inclinación
     rot.rotation.y = e.ry;
     scene.add(group);
-    v = { group, rot, body, bar, lag, lagW: e.hp / e.maxHp, lagHold: 0, bars, wolf, player, dragon, tx: e.x, tz: e.z, state: e, heading: e.ry, deadFor: 0, jumpT: -1, alt: e.y ?? 0, lean: 0, barsY: bars.position.y };
+    v = { group, rot, body, bar, lag, lagW: e.hp / e.maxHp, lagHold: 0, bars, wolf, player, dragon, tx: e.x, tz: e.z, state: e, heading: e.ry, deadFor: 0, jumpT: -1, alt: e.y ?? 0, lean: 0, barsY: bars.position.y,
+      samples: [{ t: st, x: e.x, z: e.z, ry: e.ry }], iry: e.ry, ex: 0, ez: 0 };
     views.set(e.id, v);
-    if (e.id === myId) { pred.x = e.x; pred.z = e.z; pred.y = e.y ?? 0; pred.ready = true; flying = !!e.fly; }
+    if (e.id === myId) { pred.x = e.x; pred.z = e.z; pred.y = e.y ?? 0; pred.ready = true; flying = !!e.fly; hist.length = 0; corr.x = corr.z = 0; }
   }
   if (e.stun && !v.state.stun) floatText(e.id, "Aturdido", "note stun");
   v.state = e; v.tx = e.x; v.tz = e.z;
@@ -217,32 +355,108 @@ function say(text: string, color = "#efe6d0") {
 }
 // Números y avisos flotantes: siguen a la entidad mientras suben y se desvanecen.
 // Clases: out (daño que haces), in (daño que recibes), other (daño entre terceros), note (avisos); sk = golpe de habilidad.
-const floats: { el: HTMLElement; id: number; x: number; z: number; y: number; t: number; dx: number }[] = [];
+interface Float { el: HTMLElement; id: number; x: number; z: number; y: number; t: number; life: number; ox: number; oy: number; dx: number; lane: number; s: number; bounce: number; bt: number; key?: string; n?: number; fmt?: (n: number) => string; tag?: string }
+const floats: Float[] = [];
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-function floatText(id: number, text: string, cls: string) {
+/**
+ * Número o aviso flotante sobre la entidad `id`. Opciones: `scale` (tamaño según el daño relativo), `bounce` (rebote de
+ * crítico), `tag` (rótulo pequeño delante, p. ej. CRÍTICO) y `key`+`n`+`fmt` para agrupar: si sobre el mismo objetivo hay
+ * un número con la misma clave de hace menos de 0,35 s, se suma a ese en vez de crear otro.
+ */
+function floatText(id: number, text: string, cls: string, o: { scale?: number; bounce?: boolean; tag?: string; key?: string; n?: number; fmt?: (n: number) => string } = {}) {
   const v = views.get(id); if (!v) return;
-  const el = document.createElement("div"); el.className = "dmg " + cls; el.textContent = text;
+  const paint = (el: HTMLElement, txt: string, tag?: string) => { el.textContent = ""; if (tag) { const sm = document.createElement("small"); sm.textContent = tag; el.append(sm); } el.append(txt); };
+  if (o.key && o.n !== undefined) {
+    const f = floats.find(f => f.id === id && f.key === o.key && f.t < 0.35);
+    if (f) { f.n! += o.n; paint(f.el, f.fmt!(f.n!), f.tag); f.t = Math.min(f.t, 0.08); f.s = Math.min(1.6, Math.max(f.s, o.scale ?? 1) + 0.06); f.bt = 0; f.bounce = Math.max(f.bounce, 0.18); return; }
+  }
+  // carril libre: los números recientes del mismo objetivo se reparten a los lados y un poco más arriba
+  const busy = new Set<number>(); for (const f of floats) if (f.id === id && f.t < 0.6) busy.add(f.lane);
+  let lane = 0; while (busy.has(lane)) lane++;
+  const side = lane === 0 ? 0 : (lane % 2 ? 1 : -1) * Math.ceil(lane / 2);
+  const el = document.createElement("div"); el.className = "dmg " + cls; paint(el, o.n !== undefined && o.fmt ? o.fmt(o.n) : text, o.tag);
   document.body.appendChild(el);
-  floats.push({ el, id, x: v.group.position.x, z: v.group.position.z, y: (v.wolf ? v.wolf.height - 0.2 : 2.4) + v.alt, t: 0, dx: (Math.random() - 0.5) * 50 });
+  floats.push({ el, id, x: v.group.position.x, z: v.group.position.z, y: (v.wolf ? v.wolf.height - 0.2 : v.dragon ? BOSS_BARS_Y - 0.6 : 2.4) + v.alt, t: 0, life: o.bounce ? 1.35 : 1.1,
+    ox: side * 54 + (Math.random() - 0.5) * 10, oy: -Math.ceil(lane / 2) * 20, dx: (Math.random() - 0.5) * 30 + side * 12, lane, s: o.scale ?? 1, bounce: o.bounce ? 0.6 : 0.3, bt: 0, key: o.key, n: o.n, fmt: o.fmt, tag: o.tag });
   while (floats.length > 40) floats.shift()!.el.remove();
 }
 const fv3 = new THREE.Vector3(), dragonLook = new THREE.Vector3();
 function updateFloats(dt: number) {
   for (let i = floats.length - 1; i >= 0; i--) {
-    const f = floats[i]!; f.t += dt;
+    const f = floats[i]!; f.t += dt; f.bt += dt;
     const v = views.get(f.id); if (v) { f.x = v.group.position.x; f.z = v.group.position.z; }
     fv3.set(f.x, f.y, f.z).project(camera);
-    if (f.t > 1.1 || fv3.z > 1) { f.el.remove(); floats.splice(i, 1); continue; }
-    const k = f.t / 1.1, rise = (1 - (1 - k) * (1 - k)) * (still ? 20 : 60), pop = still ? 1 : 1 + Math.max(0, 0.12 - f.t) * 4;
-    f.el.style.transform = `translate(calc(-50% + ${f.dx * k}px), ${-rise}px) scale(${pop})`;
+    if (f.t > f.life || fv3.z > 1) { f.el.remove(); floats.splice(i, 1); continue; }
+    const k = f.t / f.life, rise = (1 - (1 - k) * (1 - k)) * (still ? 20 : 60);
+    // golpe de entrada: crece de golpe y rebota amortiguado (más en los críticos)
+    const pop = still ? f.s : f.s * (1 + f.bounce * Math.exp(-f.bt * 10) * Math.cos(f.bt * 22));
+    f.el.style.transform = `translate(calc(-50% + ${f.ox + f.dx * k}px), ${f.oy - rise}px) scale(${pop.toFixed(3)})`;
     f.el.style.left = ((fv3.x + 1) / 2) * innerWidth + "px"; f.el.style.top = ((1 - fv3.y) / 2) * innerHeight + "px";
-    f.el.style.opacity = String(k < 0.6 ? 1 : 1 - (k - 0.6) / 0.4);
+    f.el.style.opacity = String(k < 0.65 ? 1 : 1 - (k - 0.65) / 0.35);
   }
 }
 
 // Al recibir daño: borde rojo que late y una sacudida corta de la cámara.
 const hurtEl = document.createElement("div"); hurtEl.id = "hurt"; document.body.appendChild(hurtEl);
 let hurtLevel = 0, shake = 0;
+
+// ---- Sensación de golpe: sonido, partículas, retroceso visual, parón de impacto y de dónde vino el golpe ----
+const combatSound = createCombatSound(camera);
+const hitDir = createHitDir();
+const IMPACT: Record<string, ImpactKind> = { wolf: "beast", boar: "beast", spider: "ichor", bandit: "beast", skeleton: "bone", troll: "stone" };
+const DIE_SFX: Record<string, CombatSfx> = { wolf: "dieBeast", boar: "dieBeast", spider: "dieSpider", bandit: "dieHuman", skeleton: "dieBone", troll: "dieHeavy" };
+/** Sonido del arma de quien golpea. */
+function weaponSfx(a: View | undefined): CombatSfx {
+  if (!a) return "slash";
+  if (a.dragon) return "blunt";
+  if (a.state.kind === "mob") return a.state.mob === "troll" || a.state.mob === "boar" ? "blunt" : "slash";
+  const c = a.state.look?.[0]; return c === "mage" ? "magic" : c === "barbarian" ? "blunt" : "slash";
+}
+const chestY = (v: View) => (v.wolf ? v.wolf.height * 0.45 : v.dragon ? 3.2 : 1.25) + v.alt;
+const animOf = (v: View | undefined) => v?.wolf ?? v?.player ?? v?.dragon;
+/** Vuelo del escupitajo de araña (s) según la distancia. */
+const spitTime = (d: number) => Math.min(0.5, 0.15 + d * 0.04);
+/** Todo lo que se ve y se oye al encajar un golpe (solo presentación: no toca posiciones de red ni el juego). */
+function hitFeel(ev: { from: number; to: number; dmg: number; sk?: true; crit?: true; combo?: true; el?: ElementId }, a: View | undefined, b: View) {
+  const own = ev.from === myId || ev.to === myId, rel = Math.min(1, ev.dmg / Math.max(1, b.state.maxHp));
+  const ax = a ? a.group.position.x : b.group.position.x - Math.sin(b.rot.rotation.y), az = a ? a.group.position.z : b.group.position.z - Math.cos(b.rot.rotation.y);
+  const dx = b.group.position.x - ax, dz = b.group.position.z - az, dist = Math.hypot(dx, dz);
+  const ranged = !!a?.state.look && !!classOf(a.state.look[0])?.range && dist > 3.5;
+  const spit = a?.state.mob === "spider" && !ev.sk && dist > 2.5; // el impacto espera a que llegue el escupitajo
+  const magic = ev.el ? ELEMENTS[ev.el].color : a?.state.look?.[0] === "mage" ? lookColor(a.state.look) : undefined; // color del elemento de la habilidad
+  // de dónde vino: arco en el borde de la pantalla (atacante respecto a la cámara, en sentido horario desde delante)
+  if (ev.to === myId && a) {
+    const fx_ = Math.sin(cam.yaw), fz = Math.cos(cam.yaw), vx = -dx, vz = -dz;
+    hitDir.show(Math.atan2(vx * -fz + vz * fx_, vx * fx_ + vz * fz), 0.35 + rel * 4);
+  }
+  const run = () => {
+    if (views.get(b.state.id) !== b) return;
+    const bx = b.group.position.x, bz = b.group.position.z, y = chestY(b), L = dist || 1;
+    const rad = b.wolf ? b.wolf.ring * 0.35 : b.dragon ? 2.2 : 0.35; // el destello va en la cara que mira al atacante
+    const kind: ImpactKind = b.dragon ? "scale" : b.state.kind === "mob" ? IMPACT[b.state.mob ?? "wolf"] ?? "beast" : "armor";
+    fx.impact(bx - (dx / L) * rad, y, bz - (dz / L) * rad, kind, (ev.crit ? 0.65 : ev.combo ? 0.6 : ev.sk ? 0.45 : 0.25) + rel * 2, dx, dz, spit ? 0x8fbf3a : magic);
+    if (ev.crit || ev.combo || rel > 0.2) fx.dust(bx, bz, b.wolf ? b.wolf.ring : b.dragon ? 3 : 0.8);
+    if (ev.combo) fx.ring(bx, bz, 1.4, 0xffd27a, 0.3, 0.9); // destello del combo a la altura del cuerpo
+    if (!b.dragon) fx.knock(b.rot, dx, dz, Math.min(0.5, (0.08 + rel * 1.1) * (ev.crit ? 1.7 : ev.combo ? 1.8 : ev.sk ? 1.3 : 1)));
+    combatSound.play(ev.crit ? "crit" : ev.combo ? "combo" : weaponSfx(a), bx, y, bz, own);
+    if (ev.crit && magic !== undefined) combatSound.play("magic", bx, y, bz, own, 0.8);
+    if (ev.to === myId) combatSound.play("hurt", bx, y, bz, true, 1 - rel * 0.5);
+    // parón de impacto: solo tus críticos o habilidades y los golpes fuertes que recibes
+    const mine = ev.from === myId && (ev.crit || ev.sk || ev.combo), heavy = ev.to === myId && (ev.crit || rel >= 0.12);
+    if ((mine || heavy) && !still) {
+      const sec = 0.04 + Math.min(0.03, rel * 0.12 + (ev.crit ? 0.012 : 0) + (ev.combo ? 0.018 : 0));
+      fx.freeze(animOf(b), sec); if (!ranged) fx.freeze(animOf(a), sec);
+    }
+    if (ev.to === myId) {
+      hurtLevel = Math.min(1, hurtLevel + 0.3 + rel * 3); shake = Math.min(1, shake + 0.18 + rel * 3.5);
+    } else if (ev.from === myId) {
+      if (ev.crit || ev.combo) shake = Math.max(shake, Math.min(0.7, (ev.combo ? 0.34 : 0.3) + rel * 2)); else if (ev.sk) shake = Math.max(shake, Math.min(0.5, 0.2 + rel * 1.5));
+    }
+  };
+  if (ranged) setTimeout(run, Math.min(0.35, 0.08 + dist * 0.018) * 1000); // a distancia: cuando llega el proyectil
+  else if (spit) setTimeout(run, spitTime(dist) * 1000);
+  else run();
+}
 
 // Indicador de interacción con objetos del mundo (rezar, hablar...)
 const interactEl = document.createElement("div"); interactEl.id = "interact"; document.body.appendChild(interactEl);
@@ -254,8 +468,42 @@ let savedName = ""; // personaje con el que se juega (para cambiar de clase en e
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string | null) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* */ } } };
 let account: { user: string; chars: CharSummary[]; admin: boolean } | null = null, kickedText = "";
 let invState: InvState | null = null, questAnnounced = false;
+// ---- Misiones: contexto y misión seguida (la que marca la flecha y el minimapa) ----
+let tracked: string | null = (() => { try { return localStorage.getItem("trackedQuest"); } catch { return null; } })();
+function setTracked(id: string | null) { tracked = id; try { if (id) localStorage.setItem("trackedQuest", id); else localStorage.removeItem("trackedQuest"); } catch { /* sin almacenamiento */ } }
+function questCtx(): TalkContext | null {
+  if (!invState) return null;
+  const me = views.get(myId);
+  return {
+    player: { level: invState.level, job: invState.job, completed: invState.completedQuests, x: me?.group.position.x ?? 0, z: me?.group.position.z ?? 0 },
+    main: invState.quest ? { id: invState.quest, n: invState.questCount } : undefined,
+    sides: invState.sides ?? [],
+  };
+}
+const activeIds = (s: InvState | null) => s ? [...(s.quest ? [s.quest] : []), ...(s.sides ?? []).map(x => x.id)] : [];
 const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
 const send = (m: ClientMsg) => { if (ws.readyState === 1) ws.send(JSON.stringify(m)); };
+// Latencia: ping cada 2 s (el servidor responde al momento, fuera del tick); media suavizada del ida y vuelta.
+let rtt = 0, rttN = 0, pingN = 0, online = 0;
+const pings = new Map<number, number>();
+function ping() {
+  if (!joined || ws.readyState !== 1) return;
+  pings.set(++pingN, performance.now()); send({ t: "ping", n: pingN, rtt: rttN ? Math.round(rtt) : undefined }); // el servidor da ese margen a la picada y al ritmo
+  for (const n of pings.keys()) if (n < pingN - 5) pings.delete(n); // pongs perdidos
+}
+setInterval(ping, 2000);
+function onPong(n: number) {
+  const at = pings.get(n); if (at === undefined) return;
+  pings.delete(n);
+  const ms = performance.now() - at;
+  rtt = rttN++ === 0 ? ms : rtt + (ms - rtt) * 0.25;
+  showOnline(online);
+}
+/** "N jugadores en línea · 62 ms" (online: en todo el mundo, lo da el servidor). */
+function showOnline(n: number) {
+  online = n;
+  info.textContent = (n === 1 ? "1 jugador en línea" : n + " jugadores en línea") + (rttN ? ` · ${Math.round(rtt)} ms` : "");
+}
 const login = createLogin(CITY_NAME, {
   login: (user, pass, remember) => send({ t: "login", user, pass, remember }),
   register: (user, email, note) => send({ t: "register", user, email: email || undefined, note: note || undefined }),
@@ -293,7 +541,7 @@ ws.onmessage = ev => {
   const msg = JSON.parse(ev.data) as ServerMsg;
   if (msg.t === "welcome") { myId = msg.id; return; }
   if (msg.t === "joined") {
-    joined = true; savedName = msg.name;
+    joined = true; savedName = msg.name; ping();
     creator.hide(); login.hide();
     return;
   }
@@ -325,31 +573,44 @@ ws.onmessage = ev => {
     return;
   }
   if (msg.t === "inv") {
-    const prev = invState; invState = msg; renderPanel();
+    const prev = invState; invState = msg; renderPanel(); shop.setInv(msg);
     if (creator.open) { creator.hide(); }
-    // anunciar misión activa al entrar al mundo
+    // misiones: anunciar la principal al entrar; carteles de completada y de nueva (las cadenas empiezan solas)
     if (joined && !questAnnounced && msg.quest) {
       questAnnounced = true;
       const q = questOf(msg.quest);
-      if (q) {
-        questUi.toast("new", "Nueva misión", q.title, q.description);
-        say("Nueva misión: " + q.title + ". " + q.description, "#f0cf6a");
-      }
+      if (q) { questUi.toast("new", "Misión principal", q.title, q.description); say("Misión principal: " + q.title + ". " + q.description, "#f0cf6a"); }
     }
-    // detectar completación de misión
-    if (prev && prev.quest && (prev.quest !== msg.quest || msg.completedQuests.includes(prev.quest))) {
-      const q = QUESTS[prev.quest];
-      const npcId = questUi.npc;
-      questUi.close();
-      if (npcId) npcs.npcOf(npcId)?.say("¡Gracias! Que te vaya bien.", 3); // el NPC agradece la entrega
-      if (q) {
-        questUi.toast("done", "Misión completada", q.title, `+${q.reward.xp ?? 0} XP`);
-        say(`Misión completada: ${q.title}. +${q.reward.xp ?? 0} XP`, "#a9d99a");
+    if (prev) {
+      const before = activeIds(prev), now = activeIds(msg);
+      const done = before.filter(id => !now.includes(id) && msg.completedQuests.includes(id) && id !== "guild");
+      const added = now.filter(id => !before.includes(id));
+      if (done.length) {
+        const npcId = questUi.npc;
+        for (const id of done) {
+          const q = QUESTS[id]; if (!q) continue;
+          const who = npcId ?? (q.type === "talk" ? q.target : q.turnIn ?? q.giver);
+          npcs.npcOf(who)?.say(q.thanks ?? "¡Gracias! Que te vaya bien.", q.thanks ? 6 : 3);
+          const extra = [q.reward.xp ? `+${q.reward.xp} XP` : "", q.reward.coins ? `+${q.reward.coins} besantes` : ""].filter(Boolean).join(" · ");
+          questUi.toast("done", q.kind === "main" ? "Historia: completada" : "Misión completada", q.title, extra);
+          say(`Misión completada: ${q.title}. ${extra}`, "#a9d99a");
+          if (tracked === id) setTracked(q.next && now.includes(q.next) ? q.next : null); // la flecha pasa a la siguiente de la cadena
+        }
+        if (questUi.open) questUi.close();
       }
+      for (const id of added) {
+        const q = QUESTS[id]; if (!q) continue;
+        setTimeout(() => { questUi.toast("new", q.kind === "main" ? "Nueva misión principal" : "Nueva misión", q.title, q.description); }, done.length ? 2600 : 0);
+        say(`${q.kind === "main" ? "Misión principal" : "Nueva misión"}: ${q.title}. ${q.description}`, "#f0cf6a");
+        if (q.kind === "side" && !done.length) setTracked(id); // aceptada a mano: se sigue
+      }
+      if (tracked?.startsWith("offer:") && added.includes(tracked.slice(6))) setTracked(tracked.slice(6));
+      const ctx = questCtx(); if (ctx && !done.length) questUi.refresh(ctx);
+      if (questUi.journalOpen && ctx) { questUi.closeJournal(); questUi.toggleJournal(ctx, tracked ?? undefined); }
     }
     if (prev && prev.job !== msg.job && msg.job) {
       const j = jobOf(msg.job)!; questUi.close();
-      if (prev.quest === "guild" && !msg.quest) {
+      if (prev.quest === "guild" && msg.quest !== "guild") {
         const q = QUESTS["guild"]!;
         questUi.toast("done", "Misión completada", q.title, `Ahora eres ${j.name.toLowerCase()}. +${q.reward.xp} XP`);
         say(`Misión completada: ${q.title}. +${q.reward.xp} XP`, "#a9d99a");
@@ -365,35 +626,73 @@ ws.onmessage = ev => {
   if (msg.t === "mkBook") { market.setBook(msg.book); return; }
   if (msg.t === "mkBoard") { marketWorld.setBoard(msg.rows); return; }
   if (msg.t === "mkResult") { market.setResult(msg); return; }
+  if (msg.t === "pong") { onPong(msg.n); return; }
+  if (msg.t === "shopResult") { shop.setResult(msg); if (!shop.open) say(msg.text, msg.ok ? "#a9d99a" : "#f2a08f"); return; }
   if (msg.t !== "snapshot") return;
+  const arrive = performance.now();
+  syncClock(msg.tick, arrive);
   const alive = new Set<number>();
-  for (const e of msg.entities) { upsert(e); alive.add(e.id); }
-  for (const [id, v] of views) if (!alive.has(id)) { scene.remove(v.group); v.bubble?.dispose(); if (v.line) scene.remove(v.line); if (v.steed instanceof Steed || v.steed instanceof Dragon) v.steed.dispose(); v.saddle?.dispose(); v.dragon?.dispose(); swimFx.forget(id); views.delete(id); }
+  for (const w of msg.entities) {
+    const e = mergeEntity(views.get(w.id)?.state, w); // llega sin los campos fijos si ya la teníamos
+    if (!e) continue;
+    upsert(e, msg.tick, arrive); alive.add(e.id);
+  }
+  for (const [id, v] of views) if (!alive.has(id)) { scene.remove(v.group); v.bubble?.dispose(); gatherFx.forget(id); if (v.steed instanceof Steed || v.steed instanceof Dragon) v.steed.dispose(); v.saddle?.dispose(); v.dragon?.dispose(); swimFx.forget(id); views.delete(id); }
   gatherNodes.setDown(msg.down); gatherNodes.setRich(msg.rich);
+  combatEvents(msg.events); // esquivas, ataques anunciados y cambio de objetivo (ver «Combate» más abajo); el resto, aquí
   for (const ev of msg.events) {
     if (ev.e === "hit") {
       const a = views.get(ev.from), b = views.get(ev.to);
       if (a && b && !ev.sk) {
         a.wolf?.attack(); a.player?.attack(); // las habilidades ya tienen su animación
         const ac = a.state.look && classOf(a.state.look[0]);
-        if (ac?.range) fx.bolt(new THREE.Vector3(a.tx, 1.4 + a.alt, a.tz), new THREE.Vector3(b.tx, b.wolf ? 0.9 : 1.2, b.tz), lookColor(a.state.look)); // ataque a distancia
+        if (ac?.range) { // ataque a distancia
+          fx.bolt(new THREE.Vector3(a.tx, 1.4 + a.alt, a.tz), new THREE.Vector3(b.tx, b.wolf ? 0.9 : 1.2, b.tz), lookColor(a.state.look));
+          combatSound.play("whoosh", a.group.position.x, 1.4 + a.alt, a.group.position.z, ev.from === myId || ev.to === myId);
+        } else if (a.state.mob === "spider") { // la araña escupe a distancia: bolita verdosa en arco
+          const d = Math.hypot(b.group.position.x - a.group.position.x, b.group.position.z - a.group.position.z);
+          if (d > 2.5) {
+            fx.lob(new THREE.Vector3(a.group.position.x, 0.9, a.group.position.z), new THREE.Vector3(b.group.position.x, chestY(b), b.group.position.z), 0x8fbf3a, spitTime(d));
+            combatSound.play("spit", a.group.position.x, 0.9, a.group.position.z, ev.from === myId || ev.to === myId);
+          }
+        }
       }
       if (ev.block) { // pasiva de bloqueo: el golpe no hace nada
         floatText(ev.to, "Bloqueo", "note block");
-        if (b) fx.ring(b.tx, b.tz, 1.2, 0x9fc4ff, 0.3, 1.1);
+        if (b) {
+          fx.ring(b.tx, b.tz, 1.2, 0x9fc4ff, 0.3, 1.1);
+          fx.impact(b.group.position.x, chestY(b), b.group.position.z, "armor", 0.35, a ? b.group.position.x - a.group.position.x : 0, a ? b.group.position.z - a.group.position.z : 0, 0x9fc4ff);
+          combatSound.play("block", b.group.position.x, chestY(b), b.group.position.z, ev.from === myId || ev.to === myId);
+        }
         continue;
       }
+      if (ev.dot) { // tic de quemadura: número pequeño y llamitas, sin sacudidas ni sonido de golpe
+        if (b) spellFx.hit("fire", new THREE.Vector3(b.group.position.x, chestY(b), b.group.position.z), true);
+        if (ev.from === myId || ev.to === myId) floatText(ev.to, "", (ev.to === myId ? "in" : "out") + " dot", { n: ev.dmg, fmt: n => (ev.to === myId ? "−" : "") + n, key: "dot", scale: 0.8 });
+        continue;
+      }
+      if (ev.el && b) { // remate del elemento sobre el impacto (a la vez que el proyectil llega, como hitFeel)
+        const d = a ? Math.hypot(b.group.position.x - a.group.position.x, b.group.position.z - a.group.position.z) : 0;
+        spellFx.hit(ev.el, new THREE.Vector3(b.group.position.x, chestY(b), b.group.position.z), false, a?.state.look && classOf(a.state.look[0])?.range && d > 3.5 ? Math.min(0.35, 0.08 + d * 0.018) : 0);
+      }
       b?.wolf?.hurt(ev.sk || ev.crit); b?.player?.hurt(); b?.dragon?.flinch();
-      if (ev.crit && ev.from !== myId && ev.to !== myId) floatText(ev.to, "¡" + ev.dmg + "!", "other");
-      else if (ev.crit && ev.from === myId) { floatText(ev.to, "¡Crítico! " + ev.dmg, "out sk crit"); shake = Math.max(shake, 0.3); }
-      else if (ev.to === myId) {
-        floatText(ev.to, "−" + ev.dmg, "in");
-        const me = views.get(myId);
-        hurtLevel = Math.min(1, hurtLevel + 0.35 + (me ? (ev.dmg / me.state.maxHp) * 3 : 0)); shake = Math.min(1, shake + 0.6);
-      } else if (ev.from === myId) { floatText(ev.to, String(ev.dmg), ev.sk ? "out sk" : "out"); if (ev.sk) shake = Math.max(shake, 0.25); }
-      else floatText(ev.to, String(ev.dmg), "other");
+      // números: tamaño según el daño relativo a la vida del objetivo; golpes muy seguidos al mismo objetivo se suman
+      const sc = b ? 0.85 + Math.min(1, (ev.dmg / Math.max(1, b.state.maxHp)) * 5) * 0.5 : 1, crit = ev.crit ? " crit" : ev.combo ? " combo" : "";
+      if (ev.to === myId) floatText(ev.to, "", "in" + crit, { n: ev.dmg, fmt: n => "−" + n, key: ev.crit || ev.combo ? undefined : "in", scale: sc, bounce: !!(ev.crit || ev.combo), tag: ev.combo ? "COMBO" : undefined });
+      else if (ev.from === myId) floatText(ev.to, "", "out" + (ev.sk ? " sk" : "") + crit, { n: ev.dmg, fmt: String, key: ev.crit || ev.combo ? undefined : ev.sk ? "outsk" : "out", scale: ev.combo ? sc * 1.1 : sc, bounce: !!(ev.crit || ev.combo), tag: ev.crit ? "CRÍTICO" : ev.combo ? "COMBO" : undefined });
+      else floatText(ev.to, "", "other" + crit, { n: ev.dmg, fmt: n => (ev.crit ? n + "!" : String(n)), key: ev.crit || ev.combo ? undefined : "other", scale: sc * 0.9, bounce: !!(ev.crit || ev.combo) });
+      if (b) hitFeel(ev, a, b);
     } else if (ev.e === "death") {
       const n = views.get(ev.id)?.state.name ?? "?", k = views.get(ev.killer)?.state.name ?? "?";
+      const dv = views.get(ev.id), kv = views.get(ev.killer);
+      if (dv && !dv.dragon) { // cae empujado hacia donde lo mandó el golpe; las criaturas se hunden en el suelo antes de desaparecer
+        const mob = !!dv.wolf, ddx = kv ? dv.group.position.x - kv.group.position.x : -Math.sin(dv.rot.rotation.y), ddz = kv ? dv.group.position.z - kv.group.position.z : -Math.cos(dv.rot.rotation.y);
+        fx.knock(dv.rot, ddx, ddz, mob ? 0.55 : 0.3, { death: true, hold: () => views.get(ev.id) === dv && dv.state.dead, tilt: dv.wolf?.group, tiltMax: mob ? 0.2 : 0, sinkAt: mob ? corpseSecs(dv.state) - 0.95 : Infinity, depth: mob ? dv.wolf!.height * 0.55 : 0 });
+        if (mob) {
+          combatSound.play(DIE_SFX[dv.state.mob ?? "wolf"] ?? "dieBeast", dv.group.position.x, 0.8, dv.group.position.z, ev.killer === myId);
+          setTimeout(() => { if (views.get(ev.id) === dv) fx.dust(dv.group.position.x, dv.group.position.z, dv.wolf!.ring, 0x8a7d66, 10); }, 380);
+        }
+      }
       if (ev.killer === myId && views.get(ev.id)?.state.kind === "mob") floatText(ev.id, "+" + mobOf(views.get(ev.id)?.state.mob).xp + " XP", "note xp");
       if (ev.id === targetId) attacking = false;
       say(`${k} mató a ${n}`, "#f2a08f");
@@ -409,12 +708,17 @@ ws.onmessage = ev => {
     } else if (ev.e === "jump") {
       const v = views.get(ev.id);
       if (v && ev.id !== myId && v.jumpT < 0) { v.jumpT = 0; v.player?.jump(); } // el salto propio ya se inició al pulsar
-    } else if (ev.e === "cast") onCast(ev.id, ev.slot, ev.k, ev.to);
-    else if (ev.e === "heal") floatText(ev.id, "+" + ev.amount, "note heal");
+    } else if (ev.e === "cast") {
+      onCast(ev.id, ev.slot, ev.k, ev.to, ev.chain);
+      const cv = views.get(ev.id), csk = ev.k ? skillByKey(cv?.state.look, ev.k) : undefined;
+      if (cv && csk?.kind === "strike" && (csk.range ?? 0) > 4) combatSound.play("whoosh", cv.group.position.x, 1.4 + cv.alt, cv.group.position.z, ev.id === myId || ev.to === myId, 0.85); // proyectil o rayo de habilidad
+    }
+    else if (ev.e === "heal") floatText(ev.id, "", "note heal amt", { n: ev.amount, fmt: n => "+" + n, key: "heal", scale: 1 });
     else if (ev.e === "bless") onBless(ev.id, !!ev.transformed);
     else if (ev.e === "sold") { if (ev.to === myId) say(`Has vendido ${ev.qty} × ${ITEMS[ev.item]?.name ?? ev.item} por ${fmtCoins(ev.net)}.`, "#a9d99a"); }
     else if (ev.e === "bought") { if (ev.to === myId) say(`Has comprado ${ev.qty} × ${ITEMS[ev.item]?.name ?? ev.item} a ${fmtCoins(ev.price)} c/u. Recógelo en la subasta.`, "#a9d99a"); }
     else if (ev.e === "note") { if (ev.to === myId) say(ev.text, "#f2a08f"); }
+    else if (ev.e === "travel") onTravel(ev.id, ev.gate);
     else if (ev.e === "breath") {
       const v = views.get(ev.id);
       if (v?.dragon) { v.heading = ev.ry; v.dragon.breathe(); }
@@ -426,7 +730,15 @@ ws.onmessage = ev => {
       if (v?.player && !/^(Sit_|Lie_)/.test(ev.anim) && !v.state.pose) v.player.cast(ev.anim);
       if (v && ev.text) say(`${v.state.name} ${ev.text}.`, "#cdbfe8");
     }
+    else if (ev.e === "bite") gatherFx.bite(ev.id, ev.id === myId);
+    else if (ev.e === "fishMiss") gatherFx.miss(ev.id);
+    else if (ev.e === "perfect") {
+      const pv = views.get(ev.id);
+      if (pv) gatherFx.perfect(ev.id, pv.group.position.x, pv.group.position.z, ev.id === myId);
+      if (ev.id === myId) { gatherBar.perfect(); floatText(ev.id, "¡Perfecto!", "note lvl"); }
+    }
     else if (ev.e === "gathered") {
+      gatherFx.gathered(ev.id, ev.kind, ev.id === myId);
       const r = ev.rarity ?? 0;
       if (r >= 2) floatText(ev.id, "¡" + RARITIES[r]!.name[0]!.toUpperCase() + RARITIES[r]!.name.slice(1) + "!", "note r" + r); // calidad rara, épica o legendaria
       else if (ev.rare) floatText(ev.id, "¡Hallazgo!", "note lvl");
@@ -456,8 +768,7 @@ ws.onmessage = ev => {
     hptxt.textContent = `${me.hp} / ${me.maxHp}`; pname.textContent = me.name; lvl.textContent = String(me.level);
     deadEl.style.display = me.dead ? "flex" : "none";
   }
-  const n = msg.entities.filter(e => e.kind === "player").length;
-  info.textContent = n === 1 ? "1 jugador en línea" : n + " jugadores en línea";
+  showOnline(msg.online ?? [...views.values()].filter(v => v.state.kind === "player").length);
 };
 
 // ---- Inventario y ventana de habilidades (K) ----
@@ -476,7 +787,12 @@ function renderPanel() {
 
 // ---- Controles ----
 // WASD: moverse respecto a la cámara (el personaje mira hacia donde camina) · Espacio: saltar
+// Ratón (como en Albion): clic izquierdo en el suelo = ir hasta ahí (marca en el suelo; WASD lo cancela) · clic sobre
+// una criatura o jugador = seleccionar (otra vez o clic derecho = atacar: persigue hasta tenerlo a tiro) · clic en un
+// NPC = hablar · los dos botones a la vez = avanzar hacia donde mira la cámara
 // Arrastrar con el ratón (cualquier botón): girar la cámara · rueda: zoom
+// V: bloquear el ratón (sin cursor, mover el ratón gira la cámara; clic = lo que hay bajo la mira del centro, sin ir al
+// suelo); V otra vez o Esc lo sueltan, y abrir una ventana (I, K, M, Enter, hablar...) también
 // R: subir o bajar de la montura · en escoba: Espacio sube, Shift (o C) baja
 const keys = new Set<string>();
 const cam = { yaw: Math.PI, pitch: 0.38, dist: 13 }; // yaw PI = mirando al norte, hacia el castillo
@@ -501,40 +817,68 @@ function roomCamDist(t: THREE.Vector3, yaw: number, pitch: number, want: number,
 }
 const FLIGHT_LEVEL = 0.32, PITCH_MIN_FLY = -0.95, PITCH_MIN_WALK = -0.3;
 let charYaw = Math.PI;
-let lmb = false, rmb = false, dragDist = 0;
+let lmb = false, rmb = false, dragDist = 0, bothHeld = false; // bothHeld: se pulsaron los dos botones (al soltar no es un clic)
 const typing = () => document.activeElement instanceof HTMLInputElement;
 const canvas = renderer.domElement;
 const ray = new THREE.Raycaster();
 
 canvas.addEventListener("contextmenu", ev => ev.preventDefault());
+// Los botones se leen de ev.buttons: al pulsar o soltar un segundo botón con otro ya pulsado (acorde), el navegador
+// no manda pointerdown/pointerup sino pointermove, así que se sincronizan en los tres eventos.
+function syncButtons(ev: PointerEvent) {
+  const L = (ev.buttons & 1) !== 0, R = (ev.buttons & 2) !== 0;
+  if ((L || R) && !lmb && !rmb) dragDist = 0;
+  const cx = mouseLocked ? innerWidth / 2 : ev.clientX, cy = mouseLocked ? innerHeight / 2 : ev.clientY; // bloqueado: la mira
+  if (lmb && !L) { if (dragDist < 6 && joined && !bothHeld) click(cx, cy, false); lmb = false; } // clic sin arrastrar: seleccionar o ir
+  if (rmb && !R) { if (dragDist < 6 && joined && !bothHeld) click(cx, cy, true); rmb = false; } // clic derecho sin arrastrar: atacar
+  lmb = L; rmb = R;
+  if (lmb && rmb) bothHeld = true;
+  else if (!lmb && !rmb) bothHeld = false;
+}
 canvas.addEventListener("pointerdown", ev => {
-  if (!lmb && !rmb) dragDist = 0;
-  if (ev.button === 0) lmb = true;
-  if (ev.button === 2) rmb = true;
-  canvas.setPointerCapture(ev.pointerId);
+  syncButtons(ev);
+  if (!mouseLocked) canvas.setPointerCapture(ev.pointerId); // con el ratón bloqueado no se puede (y no hace falta)
   if (typing()) (document.activeElement as HTMLElement).blur();
 });
 canvas.addEventListener("pointermove", ev => {
-  if (!lmb && !rmb) { hoverAt = [ev.clientX, ev.clientY]; return; }
-  dragDist += Math.abs(ev.movementX) + Math.abs(ev.movementY);
+  syncButtons(ev);
+  if (!mouseLocked) {
+    if (!lmb && !rmb) { hoverAt = [ev.clientX, ev.clientY]; return; }
+    dragDist += Math.abs(ev.movementX) + Math.abs(ev.movementY);
+  } // bloqueado: mover el ratón siempre gira la cámara, y pulsar y soltar es un clic aunque se mueva
   cam.yaw -= ev.movementX * 0.0055;
   // volando se puede mirar hacia arriba (cámara por debajo de ti); a pie, solo un poco
   cam.pitch = Math.max(airborne() ? PITCH_MIN_FLY : PITCH_MIN_WALK, Math.min(1.45, cam.pitch + ev.movementY * 0.0045));
 });
-const release = (ev: PointerEvent) => {
-  if (ev.button === 0) {
-    if (lmb && dragDist < 6 && joined) click(ev.clientX, ev.clientY, false); // clic sin arrastrar: seleccionar
-    lmb = false;
-  }
-  if (ev.button === 2) {
-    if (rmb && dragDist < 6 && joined) click(ev.clientX, ev.clientY, true); // clic derecho sin arrastrar: atacar
-    rmb = false;
-  }
-};
-canvas.addEventListener("pointerup", release);
-canvas.addEventListener("pointercancel", () => { lmb = rmb = false; });
+canvas.addEventListener("pointerup", syncButtons);
+canvas.addEventListener("pointercancel", () => { lmb = rmb = bothHeld = false; });
 canvas.addEventListener("wheel", ev => { cam.dist = Math.max(3, Math.min(48, cam.dist * (ev.deltaY > 0 ? 1.12 : 0.89))); }, { passive: true });
-addEventListener("blur", () => { keys.clear(); lmb = rmb = false; });
+addEventListener("blur", () => { keys.clear(); lmb = rmb = bothHeld = false; });
+
+// ---- Ratón bloqueado (V) ----
+// El estado real lo da pointerlockchange: el navegador también lo suelta con Esc o al cambiar de pestaña.
+const crosshair = document.createElement("div"); crosshair.id = "crosshair"; document.body.appendChild(crosshair);
+let mouseLocked = false, unlockedAt = -1e9;
+/** Hay una ventana o un campo de texto que necesita el cursor. */
+const windowOpen = () => login.open || creator.open || questUi.open || questUi.journalOpen || market.open || shop.open || inventory.open || skillWin.open || adminPanel.open
+  || $("bigmap").style.display === "flex" || typing();
+function setMouseLock(on: boolean) {
+  if (!on) { if (document.pointerLockElement) document.exitPointerLock(); return; }
+  if (!joined || windowOpen() || document.pointerLockElement) return;
+  const fail = () => say("No se pudo bloquear el ratón. Prueba otra vez con V.", "#f2a08f"); // p. ej. justo después de soltarlo con Esc
+  try {
+    const r = canvas.requestPointerLock() as unknown; // en los navegadores nuevos devuelve una promesa
+    if (r instanceof Promise) r.catch(fail);
+  } catch { fail(); }
+}
+document.addEventListener("pointerlockchange", () => {
+  const was = mouseLocked;
+  mouseLocked = document.pointerLockElement === canvas;
+  if (was && !mouseLocked) unlockedAt = performance.now();
+  crosshair.classList.toggle("show", mouseLocked);
+  lmb = rmb = bothHeld = false; dragDist = 0; // los botones pulsados al cambiar no cuentan como clic
+});
+document.addEventListener("pointerlockerror", () => { mouseLocked = false; crosshair.classList.remove("show"); });
 
 function pick(cx: number, cy: number): number | undefined {
   ray.setFromCamera(new THREE.Vector2((cx / innerWidth) * 2 - 1, -(cy / innerHeight) * 2 + 1), camera);
@@ -553,7 +897,8 @@ function setTarget(id: number | null, attack = false, tell = true) {
     if (swimming) { say("No puedes combatir nadando.", "#f2a08f"); return; }
     if (me && (inSafeZone(me.group.position.x, me.group.position.z) || inSafeZone(v.tx, v.tz))) { say("Dentro de la ciudad no se combate. Sal por una puerta.", "#f2a08f"); return; }
     if (tell) send({ t: "attack", target: id });
-    attacking = true;
+    if (tell && !attacking && me && Math.hypot(v.tx - me.group.position.x, v.tz - me.group.position.z) <= myRange()) localSwing(me); // ya a tiro: el primer golpe se ve al instante
+    attacking = true; dest = null; // la persecución manda
   }
 }
 /** NPC bajo el rayo (ya colocado con setFromCamera), si lo hay. */
@@ -566,13 +911,48 @@ function pickNpc() {
   return best;
 }
 function click(cx: number, cy: number, attack: boolean) {
+  if (!attack && gatherFx.info(myId)?.mode === "bite" && views.get(myId)?.state.act === "fish") { send({ t: "hook" }); return; } // ¡pica!: el clic tira de la caña
   // los NPCs tienen prioridad si están delante
   ray.setFromCamera(new THREE.Vector2((cx / innerWidth) * 2 - 1, -(cy / innerHeight) * 2 + 1), camera);
   const npcId = pickNpc();
   if (npcId) { talk(npcId); return; }
   const id = pick(cx, cy);
-  if (id === undefined) { if (!attack && targetId !== null) setTarget(null); return; } // clic en el vacío: soltar
+  if (id === undefined) { if (!attack && !mouseLocked) groundClick(); return; } // clic en el suelo: ir hasta ahí (Esc suelta el objetivo); con la mira, nada
   setTarget(id, attack || id === targetId);
+}
+
+// ---- Ir a un punto con el ratón ----
+// El servidor mueve hacia el destino (moveTo) a la misma velocidad que con WASD; aquí se predice igual que el teclado.
+let dest: { x: number; z: number } | null = null, destStuck = 0;
+const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), groundHit = new THREE.Vector3();
+/** Clic en el suelo (rayo ya colocado con setFromCamera): ir hasta ahí. Deja de atacar pero no suelta el objetivo. */
+function groundClick() {
+  const me = views.get(myId);
+  if (!me || me.state.dead || praying || questUi.open || market.open || !pred.ready) return;
+  if (!ray.ray.intersectPlane(groundPlane, groundHit) || Math.hypot(groundHit.x - pred.x, groundHit.z - pred.z) > 150) return; // cielo u horizonte
+  const [x, z] = clampXZ(groundHit.x, groundHit.z);
+  attacking = false; destStuck = 0;
+  dest = { x, z };
+  send({ t: "moveTo", x: +x.toFixed(2), z: +z.toFixed(2) });
+  destMark.position.set(x, 0.1, z); destMarkT = 0; destMark.visible = true;
+}
+/** Olvida el destino; tell: además el servidor se para donde estás (al hablar, montar, sentarse...). */
+function cancelDest(tell: boolean) {
+  if (!dest) return;
+  dest = null;
+  if (tell && pred.ready) send({ t: "moveTo", x: +pred.x.toFixed(2), z: +pred.z.toFixed(2) });
+}
+// marca del destino: anillo que se encoge al hacer clic y queda tenue hasta llegar
+const destMark = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.55, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xf5d76a, transparent: true, depthWrite: false }));
+destMark.renderOrder = 3; destMark.visible = false; scene.add(destMark);
+let destMarkT = 0;
+function updateDestMark(dt: number, t: number) {
+  if (!destMark.visible) return;
+  destMarkT += dt;
+  const mat = destMark.material as THREE.MeshBasicMaterial, k = Math.min(1, destMarkT / 0.3);
+  destMark.scale.setScalar(2.2 - 1.2 * (1 - (1 - k) * (1 - k)));
+  if (dest) mat.opacity = k < 1 ? 1 : 0.55 + Math.sin(t * 5) * 0.15;
+  else if ((mat.opacity -= dt * 3) <= 0) destMark.visible = false; // llegada o cancelado: se desvanece
 }
 // ---- Auras de personajes bendecidos por la diosa ----
 const blessedAuraGeo = new THREE.RingGeometry(0.72, 0.86, 48).rotateX(-Math.PI / 2);
@@ -605,13 +985,18 @@ function updateBlessedAuras(dt: number, t: number) {
   }
 }
 
-/** Tab: el siguiente enemigo vivo más cercano delante de la cámara (hasta 40 m). */
+/** Tab: primero los que te atacan (aunque estén detrás) y luego los más cercanos al centro de la pantalla (hasta 40 m). */
+const tabV = new THREE.Vector3();
 function cycleTarget() {
   const me = views.get(myId); if (!me) return;
-  const px = me.group.position.x, pz = me.group.position.z, fx = Math.sin(cam.yaw), fz = Math.cos(cam.yaw);
+  const px = me.group.position.x, pz = me.group.position.z;
   const list = [...views.values()].filter(v => isFoe(v.state.kind) && !v.state.dead && v.group.visible)
-    .map(v => ({ id: v.state.id, d: Math.hypot(v.tx - px, v.tz - pz), front: (v.tx - px) * fx + (v.tz - pz) * fz > -2 }))
-    .filter(o => o.d < 40 && o.front).sort((a, b) => a.d - b.d);
+    .map(v => {
+      tabV.set(v.group.position.x, 1 + v.alt, v.group.position.z).project(camera);
+      const off = tabV.z > 1 ? 3 : Math.hypot(tabV.x, tabV.y * 0.8), mine = v.state.tgt === myId, d = Math.hypot(v.tx - px, v.tz - pz);
+      return { id: v.state.id, d, ok: mine || off < 1.3, score: (mine ? 0 : 10) + off + d / 40 };
+    })
+    .filter(o => o.d < 40 && o.ok).sort((a, b) => a.score - b.score);
   if (!list.length) { say("No hay enemigos cerca.", "#f2a08f"); return; }
   const i = list.findIndex(o => o.id === targetId);
   setTarget(list[(i + 1) % list.length]!.id);
@@ -632,7 +1017,8 @@ const TALK_CURSOR = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="h
 const SWORD = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path d="M2 2l10 3 9 9-2 2 2 2-1.5 1.5-2-2-2 2-9-9z" fill="#efe6d0" stroke="#111a29" stroke-width="1.5" stroke-linejoin="round"/></svg>')}") 2 2, crosshair`;
 
 addEventListener("keydown", ev => {
-  if (login.open || creator.open || questUi.open || market.open) return;
+  if (questUi.open && (ev.key === "Escape" || ev.code === "KeyE") && !ev.repeat && document.activeElement === document.body) { questUi.close(); return; } // el foco se perdió (botón desactivado)
+  if (login.open || creator.open || questUi.open || market.open || shop.open) return;
   if (ev.key === "Enter") {
     if (document.activeElement === chatin) {
       if (chatin.value.trim()) send({ t: "chat", text: chatin.value });
@@ -642,11 +1028,16 @@ addEventListener("keydown", ev => {
   }
   if (typing()) { if (ev.key === "Escape") (document.activeElement as HTMLElement).blur(); return; }
   if (ev.code === "Tab") { ev.preventDefault(); if (!ev.repeat && joined) cycleTarget(); return; }
-  if (ev.key === "Escape" && !mapWasOpen && targetId !== null) setTarget(null);
+  // Esc con el ratón bloqueado solo lo suelta (el navegador), sin soltar además el objetivo
+  if (ev.key === "Escape" && !mapWasOpen && targetId !== null && !mouseLocked && performance.now() - unlockedAt > 300) setTarget(null);
+  if (ev.code === "KeyV" && !ev.repeat) setMouseLock(!mouseLocked);
   if (ev.code === "KeyI") { inventory.toggle(); renderPanel(); }
   if (ev.code === "KeyK" && !ev.repeat) { skillWin.toggle(); renderPanel(); }
+  if (ev.code === "KeyJ" && !ev.repeat && joined) questUi.toggleJournal(questCtx() ?? undefined, tracked ?? undefined);
+  if (ev.key === "Escape" && questUi.journalOpen) questUi.closeJournal();
   if (ev.code === "Space") { ev.preventDefault(); if (!ev.repeat && !(flying && myMount().flies)) jump(); } // en montura de tierra también se salta
-  if (ev.code === "KeyR" && !ev.repeat) toggleBroom();
+  if ((ev.code === "ShiftLeft" || ev.code === "ShiftRight" || ev.code === "KeyQ") && !ev.repeat && !airborne()) dodge(); // en escoba, Shift baja
+  if (ev.code === "KeyR" && !ev.repeat) pressR();
   if (ev.code === "KeyE" && !ev.repeat) interact();
   if (ev.code === "KeyF" && !ev.repeat) pray();
   if (!ev.repeat && /^(Digit|Numpad)[1234]$/.test(ev.code)) castSkill(Number(ev.code.slice(-1)) - 1);
@@ -665,10 +1056,14 @@ const questUi = createQuestUi(
   () => creator.changeClass(savedName),
   npcId => send({ t: "questTalk", npc: npcId }),
   () => npcs.setTalking(null),
-  () => { keys.clear(); market.show(); },
+  npcId => { keys.clear(); if (npcId === "auctioneer") market.show(); else if (SHOPS[npcId]) shop.show(npcId, invState); },
+  id => send({ t: "questAccept", id }),
+  id => send({ t: "questAbandon", id }),
+  id => setTracked(id),
 );
 // ---- Casa de subastas ----
 const market = createMarket(send);
+const shop = createShop(send); // tiendas de Puerto Escama: cañas, barcas y la Lonja
 const marketWorld = createMarketWorld(scene); // plaza del mercado y tablón de precios
 const parks = createParks(scene); // parques de los barrios, bancos de la Plaza Mayor y sus vecinos
 const mountSound = createMountSound(); // cascos y viento de tu montura
@@ -694,6 +1089,7 @@ function showDistrict(id: DistrictId) {
 // ---- Oficios: recolección ----
 const gatherNodes = createGatherNodes(scene);
 const gatherBar = createGatherBar();
+const gatherFx = createGatherFx({ scene, lake: water, splash: swimFx, sound: createGatherSound(camera), nodes: gatherNodes });
 /** Recurso al alcance: punto de recolección o lobo abatido (ok: es de tu oficio). */
 function gatherTarget(): { kind: GatherKind; node?: number; corpse?: number; ok: boolean; d: number } | null {
   const me = views.get(myId);
@@ -737,17 +1133,19 @@ function freeSeat() {
 function interact() {
   const me = views.get(myId);
   if (!joined || !me || me.state.dead || !invState || questUi.open || market.open) return;
+  // trabajando: E tira de la caña (pesca) o da el golpe a ritmo (hierbas y mineral); el servidor decide si cuenta
+  if (me.state.act) { if (me.state.act === "fish" || hasRhythm(me.state.act)) send({ t: "hook" }); return; }
   const near = npcs.nearest(me.group.position);
   if (near && near.d <= TALK_RANGE) { talk(near.id); return; }
   if (swimming) { say("No puedes hacer eso nadando: sal del agua.", "#f2a08f"); return; }
   const seat = freeSeat();
-  if (seat) { if (flying) toggleBroom(); keys.clear(); if (targetId !== null) setTarget(null); send({ t: "sit", seat: seat.id }); return; }
+  if (seat) { if (flying) toggleBroom(); keys.clear(); cancelDest(false); if (targetId !== null) setTarget(null); send({ t: "sit", seat: seat.id }); return; }
   const g = gatherTarget();
   if (!g) { say("No hay nadie ni nada cerca con lo que interactuar.", "#f2a08f"); return; }
   if (!g.ok) { say(invState.job ? `Eso es trabajo de ${JOB_NAMES[g.kind]}. Puedes cambiar de oficio en el gremio.` : "Necesitas un oficio: habla con el maestro del gremio.", "#f2a08f"); return; }
   if (me.state.act) return;
   if (flying) toggleBroom();
-  keys.clear();
+  keys.clear(); cancelDest(true);
   if (targetId !== null) setTarget(null);
   send(g.kind === "skin" ? { t: "gather", corpse: g.corpse } : { t: "gather", node: g.node });
 }
@@ -763,12 +1161,12 @@ function talk(npcId?: string) {
     return;
   }
   if (flying) toggleBroom();
-  keys.clear();
+  keys.clear(); cancelDest(true);
   if (targetId !== null) setTarget(null);
   const n = npcOf(id)!;
   charYaw = Math.atan2(n.x - me.group.position.x, n.z - me.group.position.z); // mirar al NPC
   npcs.setTalking(id);
-  questUi.talk(id, { quest: questOf(invState.quest), questCount: invState.questCount, job: invState.job });
+  questUi.talk(id, questCtx()!);
 }
 
 // ---- Rezar ante la estatua de la diosa (catedral) ----
@@ -806,7 +1204,7 @@ function pray() {
   if (goddessDist() > PRAY_RANGE) { say("Acércate a la estatua de la diosa, en la catedral, para rezar.", "#f2a08f"); return; }
   if (praying) return;
   praying = true; prayTimer = 0;
-  keys.clear();
+  keys.clear(); cancelDest(true);
   // el personaje se gira hacia la estatua mientras reza
   charYaw = Math.atan2(GODDESS_STATUE.x - me.group.position.x, GODDESS_STATUE.z - me.group.position.z);
   me.player?.pray();
@@ -830,7 +1228,103 @@ function pray() {
 // ---- Habilidades (1-2-3) ----
 // El cliente solo comprueba lo evidente para dar un aviso claro; el servidor decide si se lanza y aplica el enfriamiento.
 const fx = createFx(scene);
-const skillBar = createSkillBar($("hotbar"), slot => castSkill(slot));
+const spellFx = createSpellFx(scene, camera); // efectos de las habilidades por elemento (world/spellFx.ts)
+/** Lo que se ve con un estado de elemento (quemándose, ralentizado) para que spellFx lo pinte. */
+const statusViews: StatusView[] = [];
+function collectStatus(): StatusView[] {
+  statusViews.length = 0;
+  for (const v of views.values()) {
+    if (!v.state.fx || v.state.dead || !v.group.visible) continue;
+    const h = v.wolf ? v.wolf.height : v.dragon ? 5 : 1.9, r = v.wolf ? v.wolf.ring : v.dragon ? 4 : 0.7;
+    statusViews.push({ id: v.state.id, x: v.group.position.x, z: v.group.position.z, y: v.alt, h, r, fx: v.state.fx, stun: !!v.state.stun });
+  }
+  return statusViews;
+}
+const skillBar = createSkillBar($("hotbar"), slot => (slot < 0 ? dodge() : castSkill(slot)));
+
+// ---- Combate: esquiva, ataques anunciados, lanzamiento optimista, cola y objetivo (docs/adr-002-combate.md) ----
+const telegraphs = createTelegraphs(scene);
+const QUEUE_MS = 400; // pulsar una habilidad a menos de esto de que acabe su recarga: se lanza sola al terminar
+let queued: { slot: number; at: number } | null = null;
+let pendingCast: { slot: number; at: number; name: string } | null = null; // lanzada en el cliente, esperando el «cast» del servidor
+let myDodge: { dx: number; dz: number; t: number } | null = null, dodgeSentAt = 0, dodgeConfirmed = true;
+let autoNextAttack = false, lastTeles = 0;
+const tilted = new Set<number>(); // criaturas inclinadas por la preparación de un ataque
+const myRange = () => { const st = views.get(myId)?.state; return (st?.look && classOf(st.look[0])?.range) || PLAYER.range; };
+/** El que te tenga a ti como objetivo más cerca (para pasar a él cuando muere el tuyo). */
+function nextAttacker(): number | undefined {
+  const me = views.get(myId); if (!me) return undefined;
+  let best: number | undefined, bd = 40;
+  for (const v of views.values()) if (v.state.tgt === myId && !v.state.dead && isFoe(v.state.kind)) {
+    const d = Math.hypot(v.tx - me.group.position.x, v.tz - me.group.position.z); if (d < bd) { bd = d; best = v.state.id; }
+  }
+  return best;
+}
+/** Golpe propio al instante al atacar algo ya a tiro; el del servidor (evento hit) llega ~rtt después y no lo repite. */
+const swingGuard = new WeakMap<Character, { orig: () => void; until: number }>();
+function localSwing(me: View) {
+  const p = me.player; if (!p) return;
+  let g = swingGuard.get(p);
+  if (!g) { const orig = p.attack.bind(p), gg = { orig, until: 0 }; g = gg; swingGuard.set(p, gg); p.attack = () => { if (performance.now() >= gg.until) gg.orig(); }; }
+  g.orig(); g.until = performance.now() + 450;
+}
+/** Animación de la rodada (los clips Dodge_* del modelo) según hacia dónde va respecto a donde mira, y su rastro. */
+function dodgeAnim(v: View | undefined, dx: number, dz: number) {
+  if (!v) return;
+  const rel = angDiff(v.heading, Math.atan2(dx, dz)), a = Math.abs(rel);
+  v.player?.cast(a < Math.PI / 4 ? "Dodge_Forward" : a > (3 * Math.PI) / 4 ? "Dodge_Backward" : rel > 0 ? "Dodge_Left" : "Dodge_Right");
+  telegraphs.dodge(v.group.position.x, v.group.position.z, dx, dz, DODGE.dist, DODGE.dur);
+}
+/** Shift o Q: rodada hacia donde te mueves (teclas o clic) o, quieto, hacia atrás de la cámara. Se predice al instante. */
+function dodge() {
+  const me = views.get(myId), now = performance.now();
+  if (!joined || !me || me.state.dead || !pred.ready || typing() || myDodge) return;
+  if (!skillBar.dodgeReady(now)) { skillBar.deny(-1); return; }
+  if (flying) { say("Baja de la montura (R) para esquivar.", "#f2a08f"); return; }
+  if (swimming) { say("No puedes esquivar nadando.", "#f2a08f"); return; }
+  if (me.state.stun || me.state.pose || praying) return;
+  const k = (c: string) => (keys.has(c) ? 1 : 0);
+  const fwd = Math.min(1, k("KeyW") + k("ArrowUp") + (lmb && rmb ? 1 : 0)) - Math.min(1, k("KeyS") + k("ArrowDown"));
+  const side = Math.min(1, k("KeyD") + k("ArrowRight")) - Math.min(1, k("KeyA") + k("ArrowLeft"));
+  const fx = Math.sin(cam.yaw), fz = Math.cos(cam.yaw);
+  let dx = fx * fwd - fz * side, dz = fz * fwd + fx * side;
+  if (Math.hypot(dx, dz) < 0.1 && dest) { dx = dest.x - pred.x; dz = dest.z - pred.z; } // yendo a un clic
+  if (Math.hypot(dx, dz) < 0.1) { dx = -fx; dz = -fz; } // quieto: hacia atrás de la cámara
+  const l = Math.hypot(dx, dz); dx /= l; dz /= l;
+  myDodge = { dx, dz, t: 0 }; dest = null; destMark.visible = false; queued = null;
+  skillBar.dodgeStart(DODGE.cd, now); dodgeSentAt = now; dodgeConfirmed = false;
+  send({ t: "dodge", dx: +dx.toFixed(3), dz: +dz.toFixed(3) });
+  dodgeAnim(me, dx, dz);
+}
+/** Eventos del snapshot de esta parte (se llama antes del bucle general de eventos). */
+function combatEvents(evs: GameEvent[]) {
+  for (const ev of evs) {
+    if (ev.e === "telegraph") { telegraphs.show(ev); if (ev.ms > 0) lastTeles++; }
+    else if (ev.e === "dodge") { if (ev.id === myId) dodgeConfirmed = true; else dodgeAnim(views.get(ev.id), ev.dx, ev.dz); }
+    else if (ev.e === "evade") floatText(ev.id, "¡Esquivado!", "note");
+    else if (ev.e === "death") { telegraphs.cancel(ev.id); if (ev.id === targetId && attacking) autoNextAttack = true; }
+  }
+}
+/** Cada fotograma: zonas en el suelo, postura de quien prepara un golpe, marcas de quién te persigue, confirmaciones y cola. */
+function combatFrame(dt: number, t: number, now: number) {
+  telegraphs.update(dt);
+  const list: [number, number, number, number][] = [];
+  for (const v of views.values()) {
+    if (!v.wolf) continue;
+    const w = v.state.dead ? -1 : telegraphs.windup(v.state.id);
+    if (w >= 0) { v.rot.rotation.x = -0.3 * Math.min(1, w * 1.6) + (w > 0.75 ? Math.sin(t * 50) * 0.03 : 0); tilted.add(v.state.id); } // se echa atrás y tiembla antes del golpe
+    else if (tilted.delete(v.state.id)) v.rot.rotation.x = 0;
+    if (v.state.tgt === myId && !v.state.dead && v.group.visible) list.push([v.state.id, v.group.position.x, v.wolf.height + 0.55 + v.alt, v.group.position.z]);
+  }
+  telegraphs.marks(list, t);
+  const late = 300 + rtt + TICK_MS;
+  if (pendingCast && now - pendingCast.at > late) { skillBar.cancel(pendingCast.slot); say(`${pendingCast.name}: no se pudo lanzar.`, "#b8ab93"); pendingCast = null; }
+  if (!dodgeConfirmed && now - dodgeSentAt > late + 100) { dodgeConfirmed = true; skillBar.dodgeStart(0, now); } // el servidor no la aceptó: la reconciliación te devuelve
+  if (queued) {
+    if (now - queued.at > QUEUE_MS + 200) queued = null;
+    else if (skillBar.ready(queued.slot, now) && !pendingCast) { const s = queued.slot; queued = null; castSkill(s); }
+  }
+}
 const auraGeo = new THREE.RingGeometry(0.75, 0.95, 32).rotateX(-Math.PI / 2);
 const AURA = { guard: 0x6fb4ff, rage: 0xff7a4a, aegis: 0xffd98a };
 /** La diosa bendice a quien reza: rayo desde la estrella de la estatua, columna de luz, chispas y, si se transforma, alas de luz. */
@@ -850,7 +1344,10 @@ function castSkill(slot: number) {
   if (eq.rank < 1) { skillBar.deny(slot); say(`Aún no has aprendido ${eq.sk.name}. Apréndela en la ventana de habilidades (K).`, "#f2a08f"); return; }
   const sk = eq.sk;
   const now = performance.now(), deny = (why?: string) => { skillBar.deny(slot); if (why) say(why, "#f2a08f"); };
-  if (!skillBar.ready(slot, now)) return deny();
+  if (!skillBar.ready(slot, now)) { // casi lista: se lanza sola al terminar la recarga (cola)
+    if (skillBar.left(slot, now) < QUEUE_MS) { queued = { slot, at: now }; return; }
+    return deny();
+  }
   if (flying) return deny("Baja de la montura (R) para usar habilidades.");
   if (swimming) return deny("No puedes lanzar habilidades nadando.");
   const hostile = sk.kind === "strike" || sk.kind === "charge" || sk.kind === "aoe";
@@ -861,32 +1358,46 @@ function castSkill(slot: number) {
     const t = targetId !== null ? views.get(targetId) : undefined;
     if (!(t && near(t)) && ![...views.values()].some(v => v.state.kind === "mob" && near(v))) return deny("No hay ningún enemigo a tu alcance.");
   }
+  if (me.state.stun || myDodge) return deny();
   send({ t: "skill", slot });
+  // optimista: animación y recarga ya; si el servidor no lo confirma (evento cast) a tiempo, se devuelve (frame → combatFrame)
+  skillBar.start(slot, sk.cd * (passiveOf(me.state.look)?.cdMult ?? 1), now); // (eq.sk ya lleva el rango)
+  me.player?.cast(sk.anim);
+  pendingCast = { slot, at: now, name: sk.name };
 }
-function onCast(id: number, slot: number, k?: string, to?: number) {
+function onCast(id: number, slot: number, k?: string, to?: number, chain?: number[]) {
   const v = views.get(id), base = k ? skillByKey(v?.state.look, k) : undefined;
   if (!v || !base) return;
   const sk = id === myId ? rankedSkill(base, invState?.skills?.ranks[k!] ?? 1) : base; // tu rango marca tu enfriamiento y alcance
   const cls = { color: lookColor(v.state.look) }, holy = isBlessed(v.state.look);
-  v.player?.cast(sk.anim);
+  const mine = id === myId && pendingCast?.slot === slot; // ya se animó al pulsar
+  if (id === myId && pendingCast?.slot === slot) pendingCast = null;
+  if (!mine) v.player?.cast(sk.anim);
   const x = v.tx, z = v.tz, t = to !== undefined ? views.get(to) : undefined;
+  // efectos del elemento (world/spellFx.ts): desde donde se le ve ahora (tú: tu predicción, antes de recolocarte)
+  const from = id === myId ? new THREE.Vector3(pred.x, 0, pred.z) : v.group.position.clone();
+  const chestOf = (o: View) => new THREE.Vector3(o.group.position.x, chestY(o), o.group.position.z);
+  const area = sk.kind === "aoe" ? [...views.values()].filter(o => o.wolf && !o.state.dead && Math.hypot(o.tx - x, o.tz - z) <= (sk.radius ?? 0)).map(o => o.group.position.clone()) : undefined;
+  const drawn = spellFx.cast(sk, {
+    from, land: new THREE.Vector3(x, 0, z), ry: t ? Math.atan2(t.group.position.x - from.x, t.group.position.z - from.z) : v.heading, char: v.player?.group,
+    to: t ? chestOf(t) : undefined, chain: chain?.map(c => views.get(c)).filter((o): o is View => !!o).map(chestOf), area, color: cls.color, mage: v.state.look?.[0] === "mage",
+  });
   if (id === myId) {
     skillBar.start(slot, sk.cd * (passiveOf(v.state.look)?.cdMult ?? 1), performance.now());
     if (to !== undefined) { setTarget(to, false, false); attacking = true; } // el servidor ya lo seleccionó y lo ataca
-    if (sk.kind === "blink" || sk.kind === "charge") { fx.ring(pred.x, pred.z, 1.6, cls.color); pred.x = x; pred.z = z; } // el servidor te movió: sin corrección suave
+    if (sk.kind === "blink" || sk.kind === "charge") { fx.ring(pred.x, pred.z, 1.6, cls.color); resetPrediction(x, z); } // el servidor te movió: sin corrección suave
     if (t) charYaw = Math.atan2(t.tx - x, t.tz - z);
   }
-  if (sk.kind === "aoe") {
-    fx.ring(x, z, sk.radius ?? 3, cls.color); fx.ring(x, z, (sk.radius ?? 3) * 0.6, 0xefe6d0, 0.3);
+  if (sk.kind === "aoe") { // (la onda del área la dibuja spellFx según el elemento)
     if (holy) { fx.ring(x, z, (sk.radius ?? 3) * 0.8, 0xfff6da, 0.6, 0.2, 0.12); fx.beam(new THREE.Vector3(x, 14, z), new THREE.Vector3(x, 0.2, z), cls.color, 0.9, 0.6); }
   } else if (sk.kind === "heal") { fx.ring(x, z, 1.8, 0x9fe6a0, 0.7); fx.ring(x, z, 1.1, 0xfff6da, 0.5, 0.2, 0.15); fx.beam(new THREE.Vector3(x, 10, z), new THREE.Vector3(x, 0.2, z), 0xfff6da, 0.5, 0.7); }
   else if (sk.kind === "blink" || sk.kind === "charge") fx.ring(x, z, 1.6, cls.color);
   else if (sk.kind === "buff") fx.ring(x, z, 2.2, sk.buff ? AURA[sk.buff] : cls.color, 0.6);
   if (t && sk.kind === "strike" && (sk.range ?? 0) > 4) {
     if (holy) { fx.beam(new THREE.Vector3(x, 1.5, z), new THREE.Vector3(t.tx, 1.1, t.tz), cls.color, 0.22, 0.4); fx.ring(t.tx, t.tz, 1.6, 0xfff6da, 0.35, 0.2, 0.05); }
-    else fx.bolt(new THREE.Vector3(x, 1.4, z), new THREE.Vector3(t.tx, 1.1, t.tz), cls.color);
+    else if (!drawn) fx.bolt(new THREE.Vector3(x, 1.4, z), new THREE.Vector3(t.tx, 1.1, t.tz), cls.color);
   } else if (t && holy && sk.kind === "strike") { fx.beam(new THREE.Vector3(t.tx, 9, t.tz), new THREE.Vector3(t.tx, 0.2, t.tz), cls.color, 0.5, 0.45); fx.ring(t.tx, t.tz, 1.8, cls.color, 0.4); }
-  else if (t && sk.kind !== "aoe") fx.ring(t.tx, t.tz, 1.1, 0xefe6d0, 0.25);
+  else if (t && sk.kind !== "aoe" && !drawn) fx.ring(t.tx, t.tz, 1.1, 0xefe6d0, 0.25);
 }
 
 // Salto: visual y validado por el servidor (que lo difunde a los demás).
@@ -903,24 +1414,119 @@ let flying = false, swimming = false; // swimming: en el agua (misma regla que e
 const mountIdOf = (st?: EntityState) => st?.mount ?? mountOf(st?.look); // la ganada (el dragón) o la de la clase
 const myMount = () => MOUNTS[mountIdOf(views.get(myId)?.state)];
 const airborne = () => flying && myMount().flies;
+/** R: en la barca, bajar; en el agua (o junto a ella) y con barca, subir; si no, la montura de siempre. */
+function pressR() {
+  const me = views.get(myId);
+  if (!joined || !me || me.state.dead) return;
+  if (me.state.boat) { cancelDest(true); send({ t: "boat", on: false }); return; }
+  const has = invState?.mounts?.some(m => isBoat(m));
+  if (has && (swimming || nearWater(pred.x, pred.z, 4.5))) { if (flying) toggleBroom(); cancelDest(true); attacking = false; send({ t: "boat", on: true }); return; }
+  if (swimming) { say(has ? "Tu barca no cabe aquí." : "No tienes barca: la carpintera de ribera de Puerto Escama las vende.", "#f2a08f"); return; }
+  toggleBroom();
+}
+function nearWater(x: number, z: number, r: number) {
+  for (let d = 0.75; d <= r; d += 0.75) for (let i = 0; i < 16; i++) { const a = (i / 16) * Math.PI * 2; if (inWater(x + Math.cos(a) * d, z + Math.sin(a) * d)) return true; }
+  return false;
+}
+// ---- Viajes: portales y la escalera de la Bocamina ----
+const travelEl = document.createElement("div"); travelEl.id = "travelfade"; travelEl.innerHTML = "<span></span>"; document.body.append(travelEl);
+function onTravel(id: number, gateId: string) {
+  const g = gateOf(gateId), v = views.get(id);
+  if (!g) return;
+  if (v && id !== myId) { fx.ring(v.group.position.x, v.group.position.z, 1.6, g.color, 0.6); return; }
+  if (id !== myId) return;
+  cancelDest(false); keys.clear(); attacking = false; if (targetId !== null) setTarget(null);
+  resetPrediction(g.dest.x, g.dest.z); charYaw = g.dest.ry; cam.yaw = g.dest.ry;
+  pred.y = Math.max(g.dest.y ?? 0, airborne() ? (g.dest.y ?? 0) + FLY.minY : 0);
+  travelEl.style.background = g.kind !== "stairs" ? `radial-gradient(circle, #${new THREE.Color(g.color).lerp(new THREE.Color(0xffffff), 0.5).getHexString()} 0%, #${new THREE.Color(g.color).multiplyScalar(0.35).getHexString()} 75%)` : "#000";
+  travelEl.querySelector("span")!.textContent = g.to[0]!.toUpperCase() + g.to.slice(1);
+  travelEl.classList.remove("on"); void travelEl.offsetWidth; travelEl.classList.add("on");
+  combatSound.play(g.kind === "portal" ? "whoosh" : "whoosh", g.dest.x, 1.5, g.dest.z, true, g.kind === "portal" ? 1.2 : 0.6);
+  say(g.kind === "portal" ? `Cruzas el portal: llegas a ${g.to}.` : g.id === "mine_down" ? "Bajas la escalera de la Bocamina hacia Forjahonda." : "Subes la escalera hasta la superficie.", "#bfe6ff");
+}
 function toggleBroom() {
   const me = views.get(myId);
   if (!joined || !me || me.state.dead || swimming) return;
   flying = !flying;
+  cancelDest(true); attacking = false; // el servidor también suelta el objetivo al montar
   if (flying) { me.jumpT = -1; if (myMount().flies) pred.y = Math.max(pred.y, 0.2); }
   send({ t: "mount", on: flying });
 }
 
-// Predicción local: el personaje propio se mueve al instante con las mismas reglas que el servidor,
-// y se corrige suavemente hacia la posición autoritativa.
+// Predicción local: el personaje propio se mueve al instante con las mismas reglas que el servidor.
+// Reconciliación: la posición del servidor llega con una latencia de retraso.
+// - Mientras te mueves, se compara con el camino que predijimos (historial `hist`, ~1,5 s): el servidor va por detrás
+//   sobre ese camino, así que solo se corrige si se sale de él más de DIVERGE (otra colisión, un empujón...). Antes se
+//   comparaba con la posición predicha en (llegada − rtt − medio tick): un rtt medido de más o de menos desplazaba la
+//   comparación ±velocidad·error, y corregirlo empujaba al andar y tiraba varios pasos hacia atrás al parar.
+// - Quieto, se va suavemente a la posición del servidor cuando el servidor también se ha parado (dos snapshots iguales)
+//   o tras STILL_WAIT ms: como mucho un ajuste de unos centímetros, nunca hacia atrás varios pasos.
+// La corrección se reparte (`corr`); al aplicarla se desplaza también el historial para no corregir dos veces.
 const pred = { x: 0, z: 0, y: 0, ready: false };
 const sent = { dx: 0, dz: 0, dy: 0, ry: 0, at: 0 };
+const hist: { t: number; x: number; z: number }[] = []; // ~1,5 s de posiciones predichas
+const corr = { x: 0, z: 0 }; // error pendiente de repartir
+const corrStep = { x: 0, z: 0 }; // lo que movió la corrección en este fotograma (no cuenta como andar)
+const HIST_MS = 1500, SNAP_DIST = 12, DIVERGE = 2.5, STILL_WAIT = 1000;
+let selfMoving = false, stillSince = 0; // te mueves tú (teclas, clic o persecución) y desde cuándo estás quieto
+let lastSrv: { x: number; z: number } | null = null; // posición del snapshot anterior (¿se ha parado el servidor?)
+let shipNow: ShipPose[] | null = null, myShip = -1; // barcos de línea en el último fotograma y en cuál vas (-1 ninguno)
+/** Punto del camino reciente (historial) más cercano a (x, z) y su distancia: no depende de medir bien el rtt. */
+function histNearest(x: number, z: number) {
+  let best = { d: Infinity, x: pred.x, z: pred.z };
+  for (let i = 0; i < hist.length; i++) {
+    const a = hist[i]!, b = hist[i + 1] ?? a;
+    const sx = b.x - a.x, sz = b.z - a.z, l2 = sx * sx + sz * sz;
+    const k = l2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * sx + (z - a.z) * sz) / l2)) : 0;
+    const qx = a.x + sx * k, qz = a.z + sz * k, d = Math.hypot(x - qx, z - qz);
+    if (d < best.d) best = { d, x: qx, z: qz };
+  }
+  return best;
+}
+function reconcile(srv: EntityState, arrive: number, st: number) {
+  if (!pred.ready) return;
+  // a bordo de un barco de línea: la posición del servidor (en el barco de su tick) se lleva al barco de ahora, y
+  // todo lo demás se compara así, en el marco del barco (si no, la diferencia de hora haría corregir sin parar)
+  let e = srv;
+  if (shipNow && !srv.boat && (srv.y ?? 0) <= 1.5) {
+    const sp = shipPoses(st), k = aboardShip(sp, srv.x, srv.z, 0.05);
+    if (k >= 0) { const [x, z] = carryPoint(sp[k]!, shipNow[k]!, srv.x, srv.z); e = { ...srv, x, z }; }
+  }
+  const srvStill = !!lastSrv && Math.abs(e.x - lastSrv.x) < 1e-3 && Math.abs(e.z - lastSrv.z) < 1e-3;
+  lastSrv = { x: e.x, z: e.z };
+  // andando: contra el camino reciente (el servidor va por detrás en él); quieto: contra donde estás
+  const p = selfMoving && hist.length ? histNearest(e.x, e.z) : undefined;
+  const ex = e.x - (p ?? pred).x, ez = e.z - (p ?? pred).z, err = Math.hypot(ex, ez);
+  if (err > SNAP_DIST) { // reaparición o corrección grande: salto directo
+    pred.x = e.x; pred.z = e.z; pred.y = e.y ?? 0; hist.length = 0; corr.x = corr.z = 0; cancelDest(false);
+    return;
+  }
+  if (selfMoving) {
+    if (!p) return; // historial vacío (recién reiniciado): esperar
+        if (err <= DIVERGE) return;
+    if (err > DIVERGE + 0.5) { // destello o carga (el servidor te movió varios metros): de golpe, sin verse deslizar
+      pred.x += ex; pred.z += ez; for (const h of hist) { h.x += ex; h.z += ez; }
+      corr.x = corr.z = 0;
+    } else { corr.x = ex; corr.z = ez; } // el error total que queda: sustituye al pendiente (lo ya aplicado está en el historial)
+    return;
+  }
+  // quieto: hacia donde está el servidor, cuando él también se ha parado (o tras un rato, si te mueve él)
+  if (!srvStill && arrive - stillSince < STILL_WAIT) return;
+  if (err < 0.01) { corr.x = corr.z = 0; return; }
+  if (err > 3) { pred.x = e.x; pred.z = e.z; hist.length = 0; corr.x = corr.z = 0; return; } // te movió el servidor: de golpe
+  corr.x = ex; corr.z = ez;
+}
+/** Tras un salto que decide el servidor (destello, carga): el historial ya no sirve. */
+function resetPrediction(x: number, z: number) {
+  pred.x = x; pred.z = z; hist.length = 0; corr.x = corr.z = 0;
+}
 function control(dt: number, me: View, now: number) {
   const k = (c: string) => (keys.has(c) ? 1 : 0);
   const alive = joined && !me.state.dead && !typing() && !praying;
   let fwd = 0, side = 0, dy = 0;
   if (alive) {
-    fwd = Math.min(1, k("KeyW") + k("ArrowUp")) - Math.min(1, k("KeyS") + k("ArrowDown"));
+    // los dos botones del ratón a la vez: avanzar hacia donde mira la cámara
+    fwd = Math.min(1, k("KeyW") + k("ArrowUp") + (lmb && rmb ? 1 : 0)) - Math.min(1, k("KeyS") + k("ArrowDown"));
     side = Math.min(1, k("KeyD") + k("ArrowRight")) - Math.min(1, k("KeyA") + k("ArrowLeft"));
     if (airborne()) dy = k("Space") - Math.min(1, k("ShiftLeft") + k("ShiftRight") + k("KeyC"));
   }
@@ -936,50 +1542,147 @@ function control(dt: number, me: View, now: number) {
     dy = Math.max(-1, Math.min(1, dy + fwd * Math.sin(a) * (PLAYER.speed * FLY.speedMult) / FLY.vSpeed));
     dy = Math.round(dy * 20) / 20;
   }
-  const moving = len > 0;
-  if (moving) charYaw = Math.atan2(fx * fwd + rx * side, fz * fwd + rz * side); // el personaje mira hacia donde se mueve
+  const manual = len > 0; // teclas (o los dos botones): mandan sobre el clic y la persecución
+  const stunned = !!me.state.stun; // aturdido: el servidor no te mueve; tampoco la predicción (se corrige hacia él)
+  const rolling = !!myDodge && pred.ready; // rodada: la curva manda sobre las teclas (igual que en el servidor)
+  if (manual && !stunned && !rolling) charYaw = Math.atan2(fx * fwd + rx * side, fz * fwd + rz * side); // el personaje mira hacia donde se mueve
+  if (stunned) cancelDest(false);
+  if (manual || me.state.dead) dest = null; // el servidor también lo olvida: la entrada manual pone su destino donde está
 
-  swimming = pred.ready && !me.state.dead && !(flying && myMount().flies) && pred.y <= 0.5 && !me.state.pose && inWater(pred.x, pred.z);
+  const boat = me.state.dead ? undefined : me.state.boat; // navegando: la barca no sube a tierra (misma regla que el servidor)
+  // barco de línea: si ibas en su cubierta, te lleva (a ti, tu camino reciente, tu destino y la última posición del
+  // servidor), como hace el servidor al principio de cada tick
+  const sp0 = shipNow, sp1 = shipPoses(shipClock(now)); shipNow = sp1;
+  const deckable = !boat && !me.state.dead && !(flying && myMount().flies) && pred.y <= 1.5;
+  myShip = -1;
+  if (pred.ready && deckable && sp0) {
+    const k = aboardShip(sp0, pred.x, pred.z, 0.05);
+    if (k >= 0) {
+      const a = sp0[k]!, b = sp1[k]!, on = (x: number, z: number) => aboardShip([a], x, z, 0.3) >= 0;
+      [pred.x, pred.z] = carryPoint(a, b, pred.x, pred.z);
+      for (const h of hist) if (on(h.x, h.z)) [h.x, h.z] = carryPoint(a, b, h.x, h.z);
+      if (dest && on(dest.x, dest.z)) [dest.x, dest.z] = carryPoint(a, b, dest.x, dest.z);
+      if (lastSrv && on(lastSrv.x, lastSrv.z)) [lastSrv.x, lastSrv.z] = carryPoint(a, b, lastSrv.x, lastSrv.z);
+      const turn = shipTurn(a, b); charYaw += turn; cam.yaw += turn; // la cámara gira con el barco (como en tierra firme)
+    }
+  }
+  if (pred.ready && deckable) myShip = aboardShip(sp1, pred.x, pred.z);
+  swimming = pred.ready && !boat && !me.state.dead && !(flying && myMount().flies) && pred.y <= 0.5 && !me.state.pose && inWater(pred.x, pred.z) && myShip < 0;
   if (swimming && flying) flying = false; // la montura de tierra se queda en la orilla
+  let auto = false; // movimiento sin teclas: ir al punto del clic o perseguir al objetivo
   if (pred.ready) {
-    const speed = PLAYER.speed * (flying ? myMount().speedMult : passiveOf(me.state.look)?.speed ?? 1) * (swimming ? SWIM.speedMult : 1);
-    pred.x += dx * speed * dt; pred.z += dz * speed * dt;
-    if (airborne()) pred.y = Math.max(FLY.minY, Math.min(FLY.maxY, pred.y + dy * FLY.vSpeed * dt));
+    const bx0 = pred.x, bz0 = pred.z;
+    const speed = PLAYER.speed * (boat ? MOUNTS[boat].speedMult : flying ? myMount().speedMult : passiveOf(me.state.look)?.speed ?? 1) * (swimming ? SWIM.speedMult : 1);
+    if (rolling) {
+      const r = myDodge!, t1 = Math.min(DODGE.dur, r.t + dt);
+      [pred.x, pred.z] = dodgeStep(pred.x, pred.z, r.dx, r.dz, r.t, t1, pred.y);
+      r.t = t1; if (t1 >= DODGE.dur) myDodge = null;
+    } else if (!stunned) { pred.x += dx * speed * dt; pred.z += dz * speed * dt; }
+    if (!manual && alive && !stunned && !rolling) {
+      // destino del clic, o el objetivo si lo atacas y aún no está a tiro (como el servidor: alcance de la clase × 0,9)
+      let gx = 0, gz = 0, stop = 0, go = false;
+      const tv = attacking && targetId !== null ? views.get(targetId) : undefined;
+      if (dest) { gx = dest.x; gz = dest.z; go = true; }
+      else if (tv && !tv.state.dead && !flying && !swimming) {
+        gx = tv.tx; gz = tv.tz; stop = ((me.state.look && classOf(me.state.look[0])?.range) || PLAYER.range) * 0.9;
+        if (Math.hypot(gx - pred.x, gz - pred.z) > stop) go = true;
+        else charYaw = Math.atan2(gx - pred.x, gz - pred.z); // ya a tiro: quieto mirándolo
+      }
+      if (go) {
+        const ox = gx - pred.x, oz = gz - pred.z, d = Math.hypot(ox, oz);
+        if (dest && d < 0.05) dest = null; // has llegado
+        else {
+          const step = Math.min(speed * dt, Math.max(0, d - stop) + (stop ? 0.05 : 0));
+          const bx = pred.x, bz = pred.z;
+          pred.x += (ox / d) * step; pred.z += (oz / d) * step;
+          [pred.x, pred.z] = resolveCollisions(pred.x, pred.z, 0.4, pred.y);
+          charYaw = Math.atan2(ox, oz); auto = true;
+          // atascado contra un muro: se abandona el destino (y se avisa al servidor para que pare también)
+          if (dest && Math.hypot(pred.x - bx, pred.z - bz) < step * 0.25) { if ((destStuck += dt) > 0.6) cancelDest(true); } else destStuck = 0;
+        }
+      }
+    }
+    if (airborne()) pred.y = clampFlyY(pred.x, pred.z, Math.max(FLY.minY, Math.min(FLY.maxY, pred.y + dy * FLY.vSpeed * dt)));
     else pred.y = Math.max(0, pred.y - FLY.fallSpeed * dt);
-    if (me.state.pose && !moving) { pred.x = me.tx; pred.z = me.tz; } // descansando (sobre el banco): manda el servidor
+    // ¿te mueves tú? (si no, la reconciliación espera a que el servidor también se pare)
+    const moved = (manual && !stunned) || auto || rolling;
+    if (selfMoving && !moved) stillSince = now;
+    selfMoving = moved;
+    // corrección del servidor repartida en ~200–250 ms; el historial se desplaza igual para no volver a corregirla
+    const ck = Math.min(1, dt * (moved ? 8 : 10)), cx = corr.x * ck, cz = corr.z * ck;
+    corrStep.x = cx; corrStep.z = cz;
+    if (cx || cz) { corr.x -= cx; corr.z -= cz; pred.x += cx; pred.z += cz; for (const h of hist) { h.x += cx; h.z += cz; } }
+    if (me.state.pose && !manual && !auto) { pred.x = me.tx; pred.z = me.tz; corr.x = corr.z = 0; } // descansando (sobre el banco): manda el servidor
     else [pred.x, pred.z] = resolveCollisions(pred.x, pred.z, 0.4, pred.y);
-    const ex = me.tx - pred.x, ez = me.tz - pred.z, err = Math.hypot(ex, ez);
-    if (err > 12) { pred.x = me.tx; pred.z = me.tz; pred.y = me.state.y ?? 0; } // reaparición o corrección grande
-    else { const c = Math.min(1, dt * (moving ? 2 : 10)); pred.x += ex * c; pred.z += ez * c; }
+    if (deckable) { // en cubierta: palos, toldilla y, navegando, la borda (como el servidor)
+      const s2 = myShip >= 0 ? myShip : aboardShip(sp1, pred.x, pred.z);
+      if (s2 >= 0) [pred.x, pred.z] = shipConstrain(sp1[s2]!, pred.x, pred.z);
+      myShip = aboardShip(sp1, pred.x, pred.z);
+    }
+    if (boat && !boatFits(BOAT_BOW[boat], BOAT_BEAM[boat], pred.x, pred.z, charYaw)) {
+      // la barca no sube a tierra: se deshace el paso (no la corrección del servidor). Si ni el punto de partida es agua
+      // (recién subido desde el muelle: el servidor la ha llevado al agua), se va directa a donde dice el servidor.
+      if (inWater(bx0 + corrStep.x, bz0 + corrStep.z)) { pred.x = bx0 + corrStep.x; pred.z = bz0 + corrStep.z; }
+      else { pred.x = me.tx; pred.z = me.tz; hist.length = 0; corr.x = corr.z = 0; }
+      if (dest) cancelDest(true);
+    }
+    hist.push({ t: now, x: pred.x, z: pred.z });
+    while (hist.length > 2 && hist[0]!.t < now - HIST_MS) hist.shift();
   }
 
   // Enviar la intención al servidor: al cambiar (máx. 20/s) y como latido mientras hay movimiento.
-  const changed = Math.abs(dx - sent.dx) > 0.01 || Math.abs(dz - sent.dz) > 0.01 || dy !== sent.dy || (moving && Math.abs(angDiff(charYaw, sent.ry)) > 0.03);
+  // El clic y la persecución no mandan "input" (eso los cancelaría en el servidor): ya van con moveTo / attack.
+  const changed = Math.abs(dx - sent.dx) > 0.01 || Math.abs(dz - sent.dz) > 0.01 || dy !== sent.dy || (manual && Math.abs(angDiff(charYaw, sent.ry)) > 0.03);
   const since = now - sent.at;
-  if (joined && ((changed && since > 50) || ((moving || dy !== 0) && since > 200))) {
+  const stop = changed && dx === 0 && dz === 0 && dy === 0; // soltar: se avisa ya (si espera, el servidor anda de más)
+  if (joined && ((changed && (since > 50 || stop)) || ((manual || dy !== 0) && since > 200))) {
     sent.dx = dx; sent.dz = dz; sent.dy = dy; sent.ry = charYaw; sent.at = now;
     send({ t: "input", dx: +dx.toFixed(3), dz: +dz.toFixed(3), ry: +charYaw.toFixed(2), dy });
   }
-  return moving;
+  return manual || auto;
 }
 
 // ---- Bucle ----
 const clock = new THREE.Clock();
 let mySpeed = 0;
+// ?debug en la URL: lectura (solo lectura) de la predicción propia para pruebas automáticas
+if (new URLSearchParams(location.search).has("debug")) {
+  (window as unknown as { __dbg: unknown }).__dbg = () => {
+    const me = views.get(myId);
+    return { x: pred.x, z: pred.z, sx: me?.tx, sz: me?.tz, speed: mySpeed, moving: selfMoving, rtt, joined, rolling: !!myDodge, dodgeReady: skillBar.dodgeReady(performance.now()), target: targetId, attacking, teles: lastTeles };
+  };
+  /** Cámara para capturas: ángulo respecto a hacia dónde mira tu personaje (rad), inclinación y distancia. */
+  (window as unknown as { __me: unknown }).__me = () => views.get(myId);
+  (window as unknown as { __scene: unknown }).__scene = scene;
+  (window as unknown as { __cam: unknown }).__cam = (rel: number, pitch: number, dist: number) => { cam.yaw = (views.get(myId)?.heading ?? 0) + rel; cam.pitch = pitch; cam.dist = dist; };
+}
 const camTarget = new THREE.Vector3(0, 3, 0);
 function frame() {
   const dt = Math.min(0.1, clock.getDelta()), now = performance.now(), t = clock.elapsedTime;
   const me = views.get(myId);
   const moving = me ? control(dt, me, now) : false;
+  const rt = renderTime(now), errDecay = Math.exp(-dt * 10);
+  const spRT = shipPoses(rt), spNow = shipNow ?? shipPoses(shipClock(now)); // barcos en la hora de los demás y en la tuya
 
   for (const v of views.values()) {
-    const px = v.group.position.x, pz = v.group.position.z;
+    let px = v.group.position.x, pz = v.group.position.z;
+    if (v === me) { px += corrStep.x; pz += corrStep.z; corrStep.x = corrStep.z = 0; } // la corrección no anima a andar
     if (v === me && pred.ready) { v.group.position.x = pred.x; v.group.position.z = pred.z; }
-    else { v.group.position.x += (v.tx - px) * Math.min(1, dt * 14); v.group.position.z += (v.tz - pz) * Math.min(1, dt * 14); }
+    else { // los demás: interpolados en el pasado (ver sampleAt)
+      sampleAt(v.samples, rt); v.ex *= errDecay; v.ez *= errDecay;
+      // a bordo de un barco de línea: se le dibuja en el barco que ves tú (él va 100 ms en el pasado; el barco, no)
+      v.onShip = -1;
+      if (v.player && !v.state.dead && !v.state.boat && (v.state.y ?? 0) <= 1.5 && !(v.state.fly && MOUNTS[mountIdOf(v.state)].flies)) {
+        const k = aboardShip(spRT, ip.x, ip.z, 0.05);
+        if (k >= 0) { [ip.x, ip.z] = carryPoint(spRT[k]!, spNow[k]!, ip.x, ip.z); ip.ry += shipTurn(spRT[k]!, spNow[k]!); v.onShip = k; }
+      }
+      v.group.position.x = ip.x + v.ex; v.group.position.z = ip.z + v.ez; v.iry = ip.ry;
+    }
     const speed = Math.hypot(v.group.position.x - px, v.group.position.z - pz) / Math.max(dt, 1e-3);
     if (v === me && v.state.pose && !moving) charYaw = v.state.ry; // sentado: mira hacia donde mira el banco
-    if (!v.state.dead) v.heading = v === me ? charYaw : v.state.ry;
-    v.player?.setPose(v.state.dead ? null : v.state.pose ?? null);
+    if (v === me && v.state.act && !moving) charYaw = v.state.ry; // en faena: mira al recurso (el servidor lo orienta al empezar)
+    if (!v.state.dead) v.heading = v === me ? charYaw : v.iry;
+    v.player?.setPose(v.state.dead ? null : v.state.pose ?? (v.state.boat && v.state.boat !== "carrack" ? "chair" : null)); // en el bote y el velero, sentado
     const sw = v.player ? (v === me ? swimming : !!v.state.swim) && !v.state.dead : false;
     if (v.player) {
       v.player.setSwimming(sw); v.sw = (v.sw ?? 0) + ((sw ? 1 : 0) - (v.sw ?? 0)) * Math.min(1, dt * 4);
@@ -1001,24 +1704,14 @@ function frame() {
       if (v.jumpT >= JUMP_TIME) v.jumpT = -1;
       else hop = JUMP_V * v.jumpT - 0.5 * GRAVITY * v.jumpT * v.jumpT;
     }
-    v.rot.position.y = v.alt + hop;
-    const wd = (v.sw ?? 0) * 1.1;
+    // cubierta del barco de línea: se sube con el barco (y su vaivén); al cruzar la pasarela, suave
+    const shipK = v === me ? myShip : v.onShip ?? -1;
+    v.deck = (v.deck ?? 0) + ((shipK >= 0 ? SHIP.deckY + ships.bob(shipK) : 0) - (v.deck ?? 0)) * Math.min(1, dt * 10);
+    if (v.deck < 0.002) v.deck = 0;
+    v.rot.position.y = v.alt + hop + v.deck;
+    const wd = (v.sw ?? 0) * 1.1 - v.deck;
     v.bars.position.y = v.barsY + v.alt + (v.seatY ?? 0) - wd;
     if (v.label && !v.dragon) v.label.position.y = 2.9 + v.alt + (v.seatY ?? 0) - wd;
-    // faena: repetir su animación y, al pescar, tender el sedal hasta el banco de peces más cercano
-    const act = v.state.act;
-    if (act && v.player && !v.state.dead) {
-      if ((v.actT = (v.actT ?? 0) - dt) <= 0) { v.actT = 1.4; v.player.cast(GATHER[act].anim); if (act !== "ore") v.player.emote("Interact"); }
-      if (act === "fish") {
-        const p = v.group.position;
-        let best = GATHER_NODES[0]!, bd = Infinity;
-        for (const n of GATHER_NODES) if (n.kind === "fish") { const d = Math.hypot(n.x - p.x, n.z - p.z); if (d < bd) { bd = d; best = n; } }
-        if (!v.line) { v.line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0xefe6d0, transparent: true, opacity: 0.8 })); scene.add(v.line); }
-        const pos = v.line.geometry.attributes.position as THREE.BufferAttribute;
-        pos.setXYZ(0, p.x + Math.sin(v.heading) * 0.6, 2.2 + v.alt, p.z + Math.cos(v.heading) * 0.6);
-        pos.setXYZ(1, best.x + Math.sin(t * 2 + v.state.id) * 0.3, 0.08, best.z); pos.needsUpdate = true; v.line.visible = true;
-      } else if (v.line) v.line.visible = false;
-    } else { v.actT = 0; if (v.line) v.line.visible = false; }
     if (v.bubble?.visible) {
       // se ve a través de paredes: solo de cerca, para no llenar la pantalla de bocadillos lejanos
       v.bubble.update(dt, camera.position.distanceTo(v.group.position) < 45);
@@ -1037,7 +1730,7 @@ function frame() {
       v.turnRate = (v.turnRate ?? 0) + (dh / Math.max(dt, 1e-3) - (v.turnRate ?? 0)) * Math.min(1, dt * 8);
       if (m > 0 && v.steedId !== mid) {
         if (v.steed) { v.rot.remove(v.steed.group); v.saddle?.dispose(); v.saddle = undefined; if (v.steed instanceof Steed || v.steed instanceof Dragon) v.steed.dispose(); }
-        v.steed = mid === "broom" ? new Broom() : mid === "dragon" ? new Dragon(DRAGON_MOUNT_SCALE, { shadow: true }) : new Steed(mid); v.steedId = mid; v.rot.add(v.steed.group);
+        v.steed = mid === "broom" ? new Broom() : mid === "dragon" ? new Dragon(DRAGON_MOUNT_SCALE, { shadow: true }) : new Steed(isBoat(mid) ? "horse" : mid); v.steedId = mid; v.rot.add(v.steed.group);
         if (v.steed instanceof Dragon) { v.saddle = new DragonSaddle(v.steed); wireDragon(v.steed, () => v === views.get(myId) ? "own" : "other"); }
       }
       let seatY = 0, seatX = 0, seatZ = 0, tiltX = 0, tiltZ = 0;
@@ -1085,6 +1778,22 @@ function frame() {
           seatY = (v.steed.seat - 0.42 + v.steed.bob) * Math.min(1, m * 1.3) + (fly ? Math.sin(Math.PI * m) * 0.6 : 0); // salta a la silla
         }
       }
+      // barca: el modelo va con el giro del personaje; el jinete, sentado en su banco (de pie al timón de la carabela)
+      const bid = v.state.dead ? undefined : v.state.boat;
+      if (bid !== v.boatId) {
+        if (v.boat) { v.rot.remove(v.boat.group); v.boat.dispose(); v.boat = undefined; }
+        if (bid) { v.boat = createBoat(bid); v.rot.add(v.boat.group); fx.ring(v.group.position.x, v.group.position.z, 2.6, 0xdff4ff, 0.6); water.ripple(v.group.position.x, v.group.position.z, 1.4); }
+        v.boatId = bid;
+      }
+      if (v.boat) {
+        v.boat.update(dt, t, speed);
+        const bob = v.boat.group.children[0]!.position.y;
+        seatX = 0; seatY = v.boat.seatY + bob; seatZ = v.boat.seatZ; tiltX = v.boat.group.children[0]!.rotation.x; tiltZ = v.boat.group.children[0]!.rotation.z;
+        if (speed > 1 && t - (v.wakeT ?? 0) > 0.2) { // estela
+          v.wakeT = t; const h = v.rot.rotation.y;
+          water.ripple(v.group.position.x - Math.sin(h) * v.boat.stern, v.group.position.z - Math.cos(h) * v.boat.stern, Math.min(1.4, speed / 6));
+        }
+      }
       v.seatY = seatY;
       v.player.group.position.set(seatX, seatY, seatZ); v.player.group.rotation.set(tiltX, 0, tiltZ);
       if (v === me) mountSound.update(dt, fly && m > 0.9 ? mid : undefined, speed, v.jumpT < 0 && (air || v.alt < 0.3));
@@ -1119,9 +1828,11 @@ function frame() {
     }
     if (v.wolf) {
       v.wolf.update(dt, speed);
-      if (v.state.dead) { v.deadFor += dt; if (v.deadFor > 3) v.group.visible = false; }
+      if (v.state.dead) { v.deadFor += dt; if (v.deadFor > corpseSecs(v.state)) v.group.visible = false; }
     }
     v.player?.update(dt, fly ? 0 : speed);
+    // faena de oficio: herramienta en la mano, animación, sedal y flotador, partículas y sonido (ver world/gatherFx.ts)
+    if (v.player) gatherFx.update(v.state.id, v.player, { act: v.state.act, dead: v.state.dead, swim: v === me ? swimming : v.state.swim }, v.group.position.x, v.group.position.z, v === me, t);
     // efecto temporal activo: anillo a los pies que late
     const buff = v.state.dead ? undefined : v.state.buff;
     if (buff && !v.aura) { v.aura = new THREE.Mesh(auraGeo, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })); v.aura.position.y = 0.13; v.group.add(v.aura); }
@@ -1150,7 +1861,7 @@ function frame() {
   if (Math.abs(camera.fov - wantFov) > 0.05) { camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 3); camera.updateProjectionMatrix(); }
   let yaw = cam.yaw, pitch = cam.pitch, dist = cam.dist;
   const onDragon = !!me && me.steed instanceof Dragon, dk = onDragon ? me!.mount ?? 0 : 0; // el dragón es grande: la cámara se aleja y sube un poco
-  if (me && joined) camTarget.set(me.group.position.x, 1.7 - (me.sw ?? 0) * 1.05 + me.alt + (me.rot.position.y - me.alt) * 0.6 + (me.seatY ?? 0), me.group.position.z);
+  if (me && joined) camTarget.set(me.group.position.x, 1.7 - (me.sw ?? 0) * 1.05 + me.alt + (me.rot.position.y - me.alt) * 0.6 + (me.deck ?? 0) * 0.4 + (me.seatY ?? 0), me.group.position.z);
   else { camTarget.set(0, 4, 0); yaw = t * 0.06; pitch = 0.42; dist = 52; }
   if (dk > 0) { dist *= 1 + 0.65 * dk; camTarget.y += 0.7 * dk; }
   if (me && joined) dist = camRoomDist = roomCamDist(camTarget, yaw, pitch, dist, camRoomDist, dt);
@@ -1159,32 +1870,64 @@ function frame() {
   camera.lookAt(camTarget);
   dragonSound.listener(camera.position.x, camera.position.y, camera.position.z, yaw);
 
-  fx.update(dt); swimFx.update(dt); skillBar.update(now); updateBlessedAuras(dt, t);
-  const activeQuest = joined && invState?.quest ? questOf(invState.quest) : undefined;
-  // marcas sobre los NPCs: "!" hay algo que hacer aquí, "?" dorado entregar, "?" gris en curso
+  combatFrame(dt, t, now);
+  fx.update(dt); spellFx.update(dt, collectStatus()); swimFx.update(dt); skillBar.update(now); updateBlessedAuras(dt, t); updateDestMark(dt, t);
+  // ---- Misiones: marcas sobre los NPC, seguimiento y guiado ----
+  // "!" dorado: ofrece una secundaria que puedes hacer · "?" dorado: entregar o hablar · "?" gris: en curso
   const npcMarks: Record<string, NpcMark> = {};
-  const questDone = !!activeQuest && invState!.questCount >= activeQuest.count;
-  const gathering = !!activeQuest && (activeQuest.type === "kill" || activeQuest.type === "collect") && !questDone;
-  if (activeQuest) npcMarks[activeQuest.giver] = activeQuest.type === "talk" || activeQuest.type === "pray" ? "new" : questDone ? "turnin" : "progress";
-  const goalDest = activeQuest ? (activeQuest.type === "pray" ? { x: GODDESS_STATUE.x, z: GODDESS_STATUE.z } : (n => n ? { x: n.x, z: n.z } : undefined)(npcOf(activeQuest.giver))) : undefined;
-  const goalId = activeQuest && activeQuest.type !== "pray" && !gathering ? activeQuest.giver : undefined;
-  npcs.update(dt, t, me && joined ? me.group.position : null, npcMarks, goalId);
-  minimap.setGoal(goalDest ? { x: goalDest.x, z: goalDest.z } : null);
+  const qctx = joined && invState && me ? questCtx() : null;
+  const entries: TrackEntry[] = [];
+  let goal: QuestStep["goal"] | undefined;
+  if (qctx) {
+    const act = [...(qctx.main ? [qctx.main] : []), ...qctx.sides], ids = act.map(a => a.id);
+    for (const npc of npcsWithOffers(qctx.player, ids)) npcMarks[npc] = "new";
+    const steps = act.map(a => ({ a, q: QUESTS[a.id]!, st: questStep(QUESTS[a.id]!, a.n, qctx.player) })).filter(x => x.q);
+    for (const { q, st } of steps) {
+      if (st.locked) continue;
+      const who = st.goal?.npc;
+      if (who && (st.ready || q.type === "talk")) npcMarks[who] = "turnin";
+      else if (q.type !== "visit") npcMarks[turnInOf(q)] ??= "progress";
+    }
+    // misión seguida: la elegida si sigue activa; si no, la principal (si se puede hacer) o la primera secundaria
+    const valid = (id: string | null) => !!id && (ids.includes(id) || (id.startsWith("offer:") && npcsWithOffers(qctx.player, ids).includes(QUESTS[id.slice(6)]?.giver ?? "")));
+    let tr = valid(tracked) ? tracked! : steps.find(x => !x.st.locked)?.a.id ?? null;
+    // cadena rota (principal bloqueada por nivel y nada más que hacer): sugerir el NPC con "!" más cercano
+    let hint: TrackEntry | undefined;
+    if (!steps.some(x => !x.st.locked)) {
+      const offers = npcsWithOffers(qctx.player, ids).map(id => npcOf(id)!).sort((a, b) => Math.hypot(a.x - qctx.player.x, a.z - qctx.player.z) - Math.hypot(b.x - qctx.player.x, b.z - qctx.player.z));
+      const n = offers[0], oq = n && offersOf(n.id, qctx.player, ids).find(o => !o.lock);
+      if (n && oq) { hint = { id: "offer:" + oq.q.id, kind: "hint", title: `Habla con ${n.name}`, text: `${n.title}: tiene un encargo (!)`, tracked: false }; if (!valid(tr)) tr = hint.id; }
+    }
+    for (const { a, q, st } of steps) {
+      const d = st.goal ? Math.hypot(qctx.player.x - st.goal.x, qctx.player.z - st.goal.z) : undefined;
+      entries.push({ id: a.id, kind: q.kind, title: q.title, text: st.text, dist: d, locked: st.locked, ready: st.ready, tracked: a.id === tr });
+      if (a.id === tr) goal = st.goal;
+    }
+    if (hint) { hint.tracked = hint.id === tr; entries.splice(1, 0, hint); }
+    if (tr?.startsWith("offer:")) { const n = npcOf(QUESTS[tr.slice(6)]?.giver); if (n) { goal = { x: n.x, z: n.z, npc: n.id, label: n.name }; const e = entries.find(x => x.id === tr); if (e) e.dist = Math.hypot(qctx.player.x - n.x, qctx.player.z - n.z); else entries.push({ id: tr, kind: "hint", title: `Habla con ${n.name}`, text: QUESTS[tr.slice(6)]!.title, dist: Math.hypot(qctx.player.x - n.x, qctx.player.z - n.z), tracked: true }); } }
+    minimap.setOffers(npcsWithOffers(qctx.player, ids).map(id => npcOf(id)!).map(n => ({ x: n.x, z: n.z })));
+  }
+  npcs.update(dt, t, me && joined ? me.group.position : null, npcMarks, goal);
+  minimap.setGoal(goal ? { x: goal.x, z: goal.z } : null);
   const nearNpc = npcs.nearest(me && joined ? me.group.position : null);
   if (questUi.open && me && questUi.npc && npcs.distanceTo(questUi.npc, me.group.position) > TALK_RANGE + 2) questUi.close(); // te has ido
   if (market.open && me && npcs.distanceTo("auctioneer", me.group.position) > MARKET_RANGE + 2) market.close(); // te has alejado
+  if (shop.open && me && shop.npc && npcs.distanceTo(shop.npc, me.group.position) > SHOP_RANGE + 2) shop.close();
   marketWorld.update(t); parks.update(dt, t, camera.position);
   questUi.update(joined && invState && me ? {
-    quest: invState.quest, questCount: invState.questCount,
-    goalDistance: goalDest && !gathering ? Math.hypot(me.group.position.x - goalDest.x, me.group.position.z - goalDest.z) : undefined,
+    entries,
     nearName: nearNpc && nearNpc.d <= TALK_RANGE && !me.state.dead ? npcOf(nearNpc.id)?.name : undefined,
     action: me.state.dead || me.state.act ? undefined : me.state.pose ? { text: "Muévete para levantarte", ok: true } : freeSeat() ? { text: "Sentarse a descansar", ok: true } : gatherPrompt(),
   } : null);
   const myKind = gatherOfJob(invState?.job);
   gatherNodes.setMine(myKind); gatherNodes.update(t);
-  gatherBar.update(now, joined && me ? me.state.act : undefined, me?.state.act ? gatherTime(me.state.act, invState?.jobLevel ?? 1) : 1);
+  gatherFx.tick(dt);
+  const gi = joined && me ? gatherFx.info(myId) : undefined;
+  gatherBar.update(gi && { kind: gi.kind, dur: gatherTime(gi.kind, invState?.jobLevel ?? 1), elapsed: gi.now - gi.t0, fish: gi.kind === "fish" ? { mode: gi.mode, since: gi.now - gi.modeT } : undefined });
   minimap.setNodes(myKind && myKind !== "skin" ? GATHER_NODES.filter(n => n.kind === myKind && !gatherNodes.isDown(n.id)) : []);
   // objetivo: anillo, ficha y limpieza si muere o desaparece
+  if (mouseLocked && windowOpen()) setMouseLock(false); // se abrió una ventana (I, K, M, Enter, un NPC...): cursor libre
+  if (mouseLocked) hoverAt = [innerWidth / 2, innerHeight / 2]; // lo que hay bajo la mira
   if (hoverAt && joined) {
     ray.setFromCamera(new THREE.Vector2((hoverAt[0] / innerWidth) * 2 - 1, -(hoverAt[1] / innerHeight) * 2 + 1), camera);
     const hn = pickNpc() ?? null;
@@ -1194,6 +1937,7 @@ function frame() {
     canvas.style.cursor = hn ? TALK_CURSOR : hv ? (isFoe(hv.state.kind) ? SWORD : "pointer") : "";
   }
   const tv = targetId !== null ? views.get(targetId) : undefined;
+  if (tv?.state.dead) { const nx = nextAttacker(); if (nx !== undefined) { const atk = autoNextAttack; autoNextAttack = false; setTarget(nx, atk); } } // muerto: al siguiente que te ataque
   if (targetId !== null && (!tv || (tv.state.dead && (targetGone += dt) > 2))) setTarget(null, false, !!tv);
   const showRing = (m: THREE.Mesh, v: View | undefined) => {
     m.visible = !!v && v.group.visible && !v.state.dead;
@@ -1251,8 +1995,20 @@ function frame() {
   if (shake > 0 && !still) camera.position.add(fv3.set((Math.random() - 0.5) * shake * 0.18, (Math.random() - 0.5) * shake * 0.18, 0).applyQuaternion(camera.quaternion));
   minimap.update(me, views.values());
   if (me && joined) showDistrict(districtAt(me.group.position.x, me.group.position.z));
-  sky.update(camera.position, t);
-  ambience.update(dt, camera.position, sky.hour, views.get(myId)?.alt ?? 0, cam.yaw);
+  const under = undergroundAt(camTarget.x, camTarget.z); // bajo la montaña: sin sol ni pájaros
+  sky.update(camera.position, t, under);
+  deepforge.update(dt, t, camera.position);
+  isles.update(dt, t, camTarget, sky.lightDir);
+  ships.update(dt, t, shipClock(now), camera.position, sky.night);
+  if (camera.position.x > ISLES_REGION_X) minimap.setShips((shipNow ?? ships.poses(shipClock(now))).map((p, i) => ({ x: p.x, z: p.z, ry: p.ry, color: SHIP_LINES[i]!.color })));
+  isleLife.update(dt, t, me && joined ? me.group.position : camTarget, camera.position, sky.night);
+  isleSound.update(dt, camera.position, sky.night);
+  if (me && joined) shipInfo(now, me);
+  portals.update(dt, t, camera.position);
+  grass.update(t, camera.position);
+  nightLights.update(t, camTarget, camera.position, sky.night);
+  fireflies.update(t, camera, camTarget, sky.night);
+  ambience.update(dt, camera.position, sky.hour, views.get(myId)?.alt ?? 0, cam.yaw, under);
   worldBanner.update(Date.now());
   lobby.update(dt, t, camTarget, sky.lightDir);
   { const c = clockText(sky.hour); if (c !== clockShown) { clockShown = c; clockEl.textContent = c; } }

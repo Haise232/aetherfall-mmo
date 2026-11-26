@@ -9,7 +9,7 @@ export const DRAGON = {
   xp: 400, minShare: 0.02, // experiencia para cada participante; montura para quien hizo al menos ese porcentaje del daño
   despawnSec: 12, // tras morir, sigue en el suelo este tiempo antes de desaparecer
 };
-export const MOB = { speed: 3, maxHp: 50, damage: 6, range: 1.8, cooldown: 1.5, aggro: 10, leash: 18, respawnSec: 10, count: 22 };
+export const MOB = { speed: 3, maxHp: 50, damage: 6, range: 1.8, cooldown: 1.5, aggro: 10, leash: 18, respawnSec: 13, count: 22 };
 
 // Escoba voladora (tecla R): más rápida, sube y baja, pasa por encima de lo que sea más bajo que ella.
 /** Duración de un día completo del juego en segundos reales (24 min: una hora del juego = un minuto). */
@@ -18,11 +18,6 @@ export const FLY = { speedMult: 2.6, vSpeed: 13, minY: 1.4, maxY: 75, fallSpeed:
 
 export interface Mover { x: number; z: number; tx: number; tz: number }
 
-import { WORLD_HALF } from "./world";
-
-export function clampWorld(v: number): number {
-  return Math.max(-WORLD_HALF, Math.min(WORLD_HALF, v));
-}
 
 export function dist(ax: number, az: number, bx: number, bz: number): number {
   return Math.hypot(ax - bx, az - bz);

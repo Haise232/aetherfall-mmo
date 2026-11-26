@@ -1,6 +1,41 @@
-node_modules
-dist
-dist-types
+# Dependencias y compilados
+node_modules/
+dist/
+dist-types/
 *.tsbuildinfo
-.wrangler
-data
+
+# Datos del servidor (cuentas, personajes, copias): NUNCA subir
+apps/server/data/
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+# Secretos y entorno
+.env
+.env.*
+*.env
+!.env.example
+
+# Cloudflare / túnel
+.wrangler/
+.cloudflared/
+
+# Claude Code: permisos locales y caché; los agentes y skills sí se versionan
+.claude/settings.local.json
+.claude/*.local.*
+.claude/projects/
+.claude/scratchpad/
+
+# Editor y sistema
+.obsidian/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Registros y temporales
+*.log
+npm-debug.log*
+.tmp/

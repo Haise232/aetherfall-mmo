@@ -15,8 +15,9 @@ export interface SkyLights {
 interface Key { e: number; top: number; hor: number; light: number; li: number; sky: number; ground: number; hi: number; glow: number }
 // Paleta según la elevación del sol (seno del ángulo): de noche cerrada a mediodía.
 const KEYS: Key[] = [
-  { e: -1, top: 0x040814, hor: 0x141c34, light: 0x8ea8e8, li: 0.55, sky: 0x5a6a9a, ground: 0x141a16, hi: 0.42, glow: 0x000000 },
-  { e: -0.22, top: 0x060c1e, hor: 0x1a2442, light: 0x8ea8e8, li: 0.55, sky: 0x5a6a9a, ground: 0x141a16, hi: 0.42, glow: 0x000000 },
+  // noche: luna fría y direccional (sombras suaves) más fuerte que el relleno del cielo, para que haya contraste y no quede todo del mismo gris
+  { e: -1, top: 0x040a1c, hor: 0x1e2d55, light: 0xa8c0ff, li: 0.9, sky: 0x4a5c94, ground: 0x15161e, hi: 0.36, glow: 0x000000 },
+  { e: -0.22, top: 0x060d22, hor: 0x22305a, light: 0xa8c0ff, li: 0.85, sky: 0x4a5c94, ground: 0x15161e, hi: 0.36, glow: 0x000000 },
   { e: -0.07, top: 0x18234a, hor: 0x6a4a6e, light: 0xb08aa0, li: 0.15, sky: 0x7a6a9a, ground: 0x2a2a24, hi: 0.6, glow: 0x6a3a5a },
   { e: 0.03, top: 0x3a5a9a, hor: 0xf09a5a, light: 0xff9a5a, li: 0.9, sky: 0xd8b0a0, ground: 0x4a4a34, hi: 0.85, glow: 0xff7a3a },
   { e: 0.16, top: 0x3f72c0, hor: 0xf2c89a, light: 0xffd2a0, li: 2.0, sky: 0xcfd8ec, ground: 0x5a6040, hi: 1.1, glow: 0xffb070 },
@@ -76,6 +77,8 @@ void main() {
   float md = dot(d, uMoonDir);
   float moon = smoothstep(0.99935, 0.9996, md);
   col += vec3(0.6, 0.7, 0.95) * pow(max(md, 0.0), 300.0) * 0.35 * uNight;
+  col += vec3(0.25, 0.32, 0.55) * pow(max(md, 0.0), 24.0) * 0.22 * uNight; // halo amplio de la luna
+  col += vec3(0.05, 0.07, 0.13) * (1.0 - smoothstep(0.0, 0.35, abs(h))) * uNight; // resplandor lejano en el horizonte nocturno
   col = mix(col, vec3(0.88, 0.9, 0.98), moon * uNight);
   // nubes: ruido proyectado sobre un plano alto que avanza con el viento
   if (h > 0.0) {
@@ -109,9 +112,12 @@ export function createSky(scene: THREE.Scene, lights: SkyLights) {
   return {
     /** Hora del día en [0, 24). */
     hour: 12,
+    /** 0 de día, 1 de noche (lo mismo que enciende farolas y ventanas): luces de noche, luciérnagas. */
+    night: 0,
     /** Dirección hacia la luz que proyecta sombras (sol o luna), para colocar la luz direccional. */
     lightDir: new THREE.Vector3(0.4, 0.9, 0.26),
-    update(camPos: THREE.Vector3, t: number) {
+    /** `under`: 0 al aire libre, 1 bajo tierra (Forjahonda): sin sol, luz cálida de forja y niebla oscura y cercana. */
+    update(camPos: THREE.Vector3, t: number, under = 0) {
       const day = hasFixed ? fixed / 24 : ((Date.now() / 1000) % DAY_CYCLE_SEC) / DAY_CYCLE_SEC; // 0 = medianoche
       this.hour = day * 24;
       const a = (day - 0.25) * Math.PI * 2; // 6:00 sale, 18:00 se pone
@@ -124,12 +130,22 @@ export function createSky(scene: THREE.Scene, lights: SkyLights) {
       uniforms.uNight.value = night; uniforms.uTime.value = t; uniforms.uSunUp.value = THREE.MathUtils.smoothstep(e, -0.04, 0.04);
       dome.position.copy(camPos);
       fog.color.copy(P.hor).lerp(ca.copy(P.top), 0.15);
+      // niebla de noche: azul suave y algo más cercana (las siluetas lejanas se funden en azul, no en negro)
+      const nf = THREE.MathUtils.smoothstep(-e, 0.0, 0.25);
+      fog.color.lerp(ca.set(0x26375f), nf * 0.6); fog.near = 160 - 80 * nf; fog.far = 620 - 200 * nf;
       // luz direccional: el sol mientras está alto; la luna cuando se ha puesto (el cambio ocurre con la luz casi apagada)
       this.lightDir.copy(e > -0.03 ? sunDir : moonDir);
       if (this.lightDir.y < 0.12) { this.lightDir.y = 0.12; this.lightDir.normalize(); } // sombras nunca infinitas
       lights.sun.color.copy(P.light); lights.sun.intensity = P.li;
       lights.hemi.color.copy(P.sky); lights.hemi.groundColor.copy(P.ground); lights.hemi.intensity = P.hi;
-      lights.setNight(THREE.MathUtils.smoothstep(-e, -0.12, 0.06));
+      if (under > 0) {
+        lights.sun.intensity *= 1 - under;
+        lights.hemi.color.lerp(ca.set(0xffb27a), under); lights.hemi.groundColor.lerp(ca.set(0x3a2a20), under);
+        lights.hemi.intensity += (1.05 - lights.hemi.intensity) * under;
+        fog.color.lerp(ca.set(0x1d1510), under); fog.near += (22 - fog.near) * under; fog.far += (160 - fog.far) * under;
+      }
+      this.night = THREE.MathUtils.smoothstep(-e, -0.12, 0.06);
+      lights.setNight(this.night);
     },
   };
 }

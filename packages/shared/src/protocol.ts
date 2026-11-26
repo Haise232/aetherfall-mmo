@@ -1,9 +1,11 @@
 // Protocolo v2 (JSON). El cliente envía intenciones, nunca estado.
 import type { InvState, Slot } from "./items";
-import type { BuffId, LookSel, MountId } from "./classes";
+import type { BoatId, BuffId, LookSel, MountId } from "./classes";
 import type { GatherKind } from "./gather";
 import type { MobId } from "./mobs";
 import type { Pose } from "./parks";
+import type { TeleShape } from "./combat";
+import type { ElementId } from "./elements";
 
 export const TICK_HZ = 20;
 export const TICK_MS = 1000 / TICK_HZ;
@@ -51,7 +53,12 @@ export type ClientMsg =
   | { t: "input"; dx: number; dz: number; ry: number; dy?: number } // dy: subir/bajar (-1..1) cuando vuela
   | { t: "pickMount"; id: MountId | null } // elegir montura ganada (null: la de la clase)
   | { t: "mount"; on: boolean } // subirse o bajarse de la montura (escoba, caballo, cabra...) // WASD: dirección en el mundo (|d|<=1) y hacia dónde mira
+  | { t: "boat"; on: boolean } // subir a tu mejor barca (en el agua o junto a ella) o bajar a tierra (o al agua)
+  | { t: "shopBuy"; npc: string; id: string } // comprar en una tienda de SHOPS (junto a su tendero)
+  | { t: "shopSell"; npc: string; item: string; qty: number } // vender a un tendero que compra (la lonja: pescado)
   | { t: "jump" }
+  | { t: "dodge"; dx: number; dz: number } // esquiva (rodada) hacia (dx, dz); (0, 0): hacia atrás de donde mira
+  | { t: "ping"; n: number; rtt?: number } // medir la latencia: el servidor responde "pong" con el mismo n al momento (fuera del tick); rtt: la medida (ms), da margen a la picada
   | { t: "attack"; target: number } // intención: perseguir y atacar a una entidad
   | { t: "select"; target: number | null } // marcar sin atacar: las habilidades lo usan como objetivo
   | { t: "skill"; slot: number } // habilidad 0-2 de tu clase (teclas 1-2-3)
@@ -59,7 +66,10 @@ export type ClientMsg =
   | { t: "changeClass"; cls: string; style: number; tone: number } // cambiar de clase en el gremio
   | { t: "questTalk"; npc: string } // hablar con un NPC de misión
   | { t: "questProgress"; kind: "pray" } // progresar misión de rezar
+  | { t: "questAccept"; id: string } // aceptar una secundaria (junto al NPC que la da)
+  | { t: "questAbandon"; id: string } // abandonar una secundaria
   | { t: "gather"; node?: number; corpse?: number } // empezar a recolectar en un punto (o desollar un lobo abatido)
+  | { t: "hook" } // durante la faena (E o clic): tirar de la caña al picar o golpe a ritmo (hierbas y mineral)
   | { t: "sit"; seat: number } // sentarse en un asiento de SEATS (cualquier movimiento te levanta)
   | { t: "skillUp"; slot: number; opt: number } // aprender o mejorar la opción `opt` de la casilla `slot` (0..3; la definitiva es la 3, opción 0)
   | { t: "skillPick"; slot: number; opt: number } // equipar en la casilla `slot` (0..2) una habilidad ya aprendida
@@ -112,28 +122,58 @@ export interface EntityState {
   stun?: boolean; // aturdido: no se mueve ni ataca
   act?: GatherKind; // recolectando (pesca, mina, hierbas o desuello)
   skinned?: true; // lobo abatido ya desollado
-  swim?: true; // nadando en el lago
+  swim?: true; // nadando (lago o mar)
+  boat?: BoatId; // navegando en esta barca
   pose?: Pose; // sentado en un banco, en el suelo o tumbado
   mount?: MountId; // montura elegida si no es la de su clase (p. ej. el dragón)
   mob?: MobId; // tipo de criatura (solo kind "mob")
+  tgt?: number; // criaturas y jefe: a quién persiguen o atacan (id)
+  fx?: number; // estados de elemento (máscara: FX_BURN quemándose, FX_SLOW ralentizada; ver elements.ts)
+}
+
+/** Campos que casi nunca cambian: se omiten en el snapshot mientras el receptor ya los tenga. */
+export const ENTITY_STATIC_KEYS = ["kind", "name", "level", "maxHp", "weapon", "armor", "look", "mount", "mob"] as const;
+export type EntityStaticKey = (typeof ENTITY_STATIC_KEYS)[number];
+/** Entidad tal como viaja: completa (EntityState) o sin los campos fijos. Los campos dinámicos opcionales van siempre
+ * que tengan valor (si faltan, valen "no": no vuela, no nada, sin pose...). */
+export type EntityWire = EntityState | Omit<EntityState, EntityStaticKey>;
+/** Radio de interés (m): solo se envía lo que está a esta distancia del receptor (el jefe dragón, siempre). */
+export const VIEW_RADIUS = 110;
+/** Completa una entidad recibida con los campos fijos que ya se tenían. Sin datos previos y sin campos fijos: undefined (ignorar). */
+export function mergeEntity(prev: EntityState | undefined, w: EntityWire): EntityState | undefined {
+  if ("kind" in w) return w;
+  if (!prev || prev.id !== w.id) return undefined;
+  const out = { ...w } as EntityState;
+  for (const k of ENTITY_STATIC_KEYS) (out as unknown as Record<string, unknown>)[k] = prev[k];
+  return out;
 }
 
 export type GameEvent =
-  | { e: "hit"; from: number; to: number; dmg: number; sk?: true; crit?: true; block?: true } // sk: habilidad · crit: crítico · block: bloqueado
+  // sk: habilidad · crit: crítico · block: bloqueado · combo: 3.er golpe seguido (+50 % y empujón) · el: elemento de la habilidad
+  // (sin él: físico) · dot: tic de quemadura · chain: salto de una cadena de rayo
+  | { e: "hit"; from: number; to: number; dmg: number; sk?: true; crit?: true; block?: true; combo?: true; el?: ElementId; dot?: true; chain?: true }
   | { e: "death"; id: number; killer: number }
   | { e: "chat"; from: number; name: string; text: string }
   | { e: "loot"; to: number; item: string; qty: number }
   | { e: "levelup"; id: number; level: number }
   | { e: "jobLevelUp"; id: number; level: number; job: string }
   | { e: "jump"; id: number }
-  | { e: "cast"; id: number; slot: number; k?: string; to?: number } // habilidad lanzada con éxito (k: su clave, ver skillKey; to: objetivo)
+  | { e: "cast"; id: number; slot: number; k?: string; to?: number; chain?: number[] } // habilidad lanzada con éxito (k: su clave, ver skillKey; to: objetivo; chain: saltos del rayo en orden)
   | { e: "heal"; id: number; amount: number }
   | { e: "bless"; id: number; transformed?: true } // la diosa bendice a quien reza (transformed: cambió de forma)
   | { e: "note"; to: number; text: string } // aviso privado (p. ej. "este banco de peces está agotado")
   | { e: "emote"; id: number; anim: string; text?: string } // gesto (/saludar...); text: "saluda" para el chat
   | { e: "announce"; text: string } // aviso de un administrador para todos
   | { e: "breath"; id: number; ry: number } // el dragón escupe fuego hacia ry
+  | { e: "dodge"; id: number; dx: number; dz: number } // alguien esquiva (rodada) en esa dirección
+  | { e: "evade"; id: number; from: number } // un golpe de `from` no alcanza a `id` porque estaba esquivando
+  // ataque fuerte anunciado de una criatura: zona en el suelo (ver TeleZone en combat.ts) que golpea al cabo de ms
+  | { e: "telegraph"; id: number; shape: TeleShape; x: number; z: number; ry: number; r: number; len?: number; a?: number; ms: number }
   | { e: "gathered"; id: number; kind: GatherKind; rare?: true; rarity?: number } // terminó una faena (rarity: la mejor obtenida)
+  | { e: "bite"; id: number } // un pez pica el anzuelo de `id` (el pescador tiene FISHING.window s para tirar)
+  | { e: "fishMiss"; id: number; early?: true } // el pez se escapa (early: tiró antes de la picada); vuelve a lanzar solo
+  | { e: "travel"; id: number; gate: string } // `id` cruza una puerta de TRAVEL_GATES (portal o escalera): ya está en su destino
+  | { e: "perfect"; id: number } // golpe a ritmo perfecto (hierbas o mineral): la faena se acorta
   | { e: "sold"; to: number; item: string; qty: number; gross: number; net: number } // una orden de venta tuya se ha ejecutado (net: tras impuesto)
   | { e: "bought"; to: number; item: string; qty: number; price: number }; // una orden de compra tuya se ha ejecutado (recógelo en la subasta)
 
@@ -149,7 +189,12 @@ export type ServerMsg =
   | { t: "world"; events: ActiveEvent[] } // eventos activos (se envía al entrar y cuando cambian)
   | { t: "kicked"; text: string } // te han sacado del juego (expulsión, bloqueo o contraseña cambiada)
   | { t: "authError"; reason: AuthError; text: string }
-  | { t: "snapshot"; tick: number; entities: EntityState[]; events: GameEvent[]; down?: number[]; rich?: number[] } // down: puntos agotados · rich: pares [id, riqueza 1..3] aplanados
+  | { t: "pong"; n: number }
+  | { t: "shopResult"; ok: boolean; text: string } // resultado de una compra o venta en una tienda
+  // Solo lo cercano a quien lo recibe (ver VIEW_RADIUS). Cada entidad va entera (EntityState) la primera vez que el
+  // receptor la ve o cuando cambia algún campo fijo; el resto de ticks solo con lo que se mueve (EntityWire sin campos
+  // fijos): el cliente los completa con mergeEntity. online: jugadores conectados en todo el mundo.
+  | { t: "snapshot"; tick: number; entities: EntityWire[]; events: GameEvent[]; down?: number[]; rich?: number[]; online?: number } // down: puntos agotados · rich: pares [id, riqueza 1..3] aplanados
   | ({ t: "inv" } & InvState) // estado privado: solo se envía a su dueño
   // casa de subastas
   | { t: "mkState"; coins: number; orders: MarketOrder[]; npcBuy: Record<string, number> } // tus órdenes y precios del subastador

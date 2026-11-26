@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
-import { CLASSES, SWIM, TONES, classOf, type LookSel } from "@mmorpg/shared";
+import { CLASSES, TONES, classOf, type GatherKind, type LookSel } from "@mmorpg/shared";
+import { createTools, type ToolSet } from "./tools";
 
 // Personajes con esqueleto y animaciones (KayKit Adventurers, CC0; ver public/models/CREDITOS.md).
 // Los cinco modelos comparten el mismo esqueleto, así que las armas de uno valen en la mano de otro.
@@ -116,6 +117,18 @@ const auraV = new THREE.Vector3(), HALO_Y = 1.26, WING_Y = 0.05, WING_Z = -0.42;
 const POSE_CLIPS = { chair: ["Sit_Chair_Down", "Sit_Chair_Idle", "Sit_Chair_StandUp"], floor: ["Sit_Floor_Down", "Sit_Floor_Idle", "Sit_Floor_StandUp"], lie: ["Lie_Down", "Lie_Idle", "Lie_StandUp"] } as const;
 const POSE_UP: Record<string, true> = Object.fromEntries(Object.values(POSE_CLIPS).map(c => [c[2], true]));
 
+/**
+ * Faena en curso (la anima el personaje encima del mezclador). `ph`: fase 0..1 del golpe en hierbas, mineral y desuello
+ * (el impacto cae en RHYTHM.hit). Pesca: momento (lanzar, esperar, picada, cobrar la pieza o recoger sin ella) y su avance 0..1.
+ */
+export interface WorkPose {
+  kind: GatherKind;
+  ph: number;
+  fish?: { mode: "cast" | "wait" | "bite" | "reel" | "miss"; k: number };
+}
+/** Golpe de pico: el clip a dos manos, recorrido según la fase (CHOP_HIT: fracción del clip en que golpea). */
+const CHOP_CLIP = "2H_Melee_Attack_Chop", CHOP_HIT = 0.64;
+
 export class Character {
   readonly group = new THREE.Group();
   /** Volumen invisible para picking con raycaster. */
@@ -142,6 +155,8 @@ export class Character {
   private swimK = 0; // 0 en tierra, 1 en el agua (transición)
   private swimMove = 0; // 0 flotando erguido, 1 braceando tumbado
   private swimPh = 0;
+  private swimSpeed = 0; // velocidad suavizada para decidir la postura
+  private swimSaved = new Map<THREE.Object3D, { base: THREE.Quaternion; after: THREE.Quaternion }>();
   private swimBones?: Record<string, THREE.Object3D | undefined>;
   /** Postura de descanso (banco, suelo o tumbado); null: de pie. */
   private pose: "chair" | "floor" | "lie" | null = null;
@@ -149,6 +164,14 @@ export class Character {
   private aura?: Aura;
   private headBone?: THREE.Object3D;
   private chestBone?: THREE.Object3D;
+  // faenas de oficio: herramienta en la mano (oculta el arma) y animación por código encima del mezclador
+  private tools?: ToolSet & { kind: GatherKind };
+  private work: WorkPose | null = null;
+  private lastWork: WorkPose | null = null;
+  private workW = 0; // peso de la capa de faena (entra y sale suave)
+  private workDy = 0; // cuánto baja el cuerpo (agachado o de rodillas), en metros
+  private workSaved = new Map<THREE.Object3D, { base: THREE.Quaternion; after: THREE.Quaternion }>();
+  private workBones?: Record<string, THREE.Object3D | undefined>;
 
   constructor(look: Look, private opts: { shadow?: boolean; scale?: number } = {}) {
     this.look = look;
@@ -200,6 +223,8 @@ export class Character {
     if (look.aura) { this.aura = buildAura(look.aura); this.holder.add(this.aura.root); }
     if (this.model) this.holder.remove(this.model);
     this.model = model; this.holder.add(model);
+    this.swimBones = undefined; this.swimSaved.clear(); // los huesos de nado son de este modelo
+    this.workBones = undefined; this.workSaved.clear();
     this.mixer = new THREE.AnimationMixer(model);
     this.actions.clear(); this.current = ""; this.oneShot = "";
     for (const clip of gltf.animations) this.actions.set(clip.name, this.mixer.clipAction(clip));
@@ -228,7 +253,7 @@ export class Character {
     for (const slotName of ["handslotr", "handslotl", "head", "chest"]) {
       const slot = model.getObjectByName(slotName); if (!slot) continue;
       for (const o of [...slot.children]) {
-        if ((o as THREE.Bone).isBone) continue;
+        if ((o as THREE.Bone).isBone || o.userData.tool) continue;
         const acc = (o.userData.acc as string | undefined) ?? o.name;
         if (want.has(acc)) { o.visible = true; have.add(acc); }
         else if (o.userData.acc) o.removeFromParent();
@@ -244,12 +269,45 @@ export class Character {
         if (this.lookKey !== key || this.model !== model) return;
         const src = g.scene.getObjectByName(name), slot = model.getObjectByName(SLOT_OF(name));
         if (!src || !slot || slot.children.some(c => c.userData.acc === name)) return;
-        const c = src.clone(); c.userData.acc = name; c.visible = true;
+        const c = src.clone(); c.userData.acc = name; c.visible = !(this.tools && SLOT_OF(name).startsWith("handslot")); // con la herramienta en la mano, el arma espera
         c.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = !!this.opts.shadow; m.frustumCulled = false; } });
         slot.add(c);
       });
     }
+    this.attachTools();
   }
+
+  /** Herramienta del oficio en la mano mientras dura la faena (null: se guarda y vuelve el arma). */
+  setTool(kind: GatherKind | null) {
+    if ((this.tools?.kind ?? null) === kind) return;
+    if (this.tools) { this.tools.hand.removeFromParent(); this.tools.basket?.removeFromParent(); }
+    this.tools = kind ? { kind, ...createTools(kind) } : undefined;
+    if (this.tools) for (const o of [this.tools.hand, this.tools.basket]) o?.traverse(m => { m.userData.tool = true; if ((m as THREE.Mesh).isMesh) { m.castShadow = !!this.opts.shadow; m.frustumCulled = false; } });
+    this.applyAccessories();
+  }
+  get tool() { return this.tools; }
+  /** Engancha la herramienta al hueso de la mano y oculta lo que lleve en las manos (o lo vuelve a mostrar). */
+  private attachTools() {
+    const model = this.model; if (!model) return;
+    const want = new Set(this.look.show);
+    for (const slotName of ["handslotr", "handslotl"]) {
+      const slot = model.getObjectByName(slotName); if (!slot) continue;
+      for (const o of slot.children) if (!(o as THREE.Bone).isBone && !o.userData.tool) o.visible = !this.tools && want.has((o.userData.acc as string | undefined) ?? o.name);
+    }
+    const t = this.tools; if (!t) return;
+    const hand = model.getObjectByName("handslotr");
+    if (hand && t.hand.parent !== hand) { hand.add(t.hand); t.hand.rotation.set(...TOOL_ROT[t.kind]); }
+    if (t.basket && t.basket.parent !== this.holder) this.holder.add(t.basket); // la cesta se coloca cada fotograma (cuelga derecha)
+  }
+  /** Faena que anima el personaje (null: ninguna; la capa se desvanece). */
+  setWork(w: WorkPose | null) { this.work = w; if (w) this.lastWork = w; }
+  /** Punta de la herramienta en el mundo (punta de la caña, de donde sale el sedal; o la hoja). */
+  toolTip(out: THREE.Vector3) {
+    const t = this.tools; if (!t) return null;
+    return t.rod ? t.rod.tip.getWorldPosition(out) : t.hand.localToWorld(out.set(...TOOL_TIP[t.kind]));
+  }
+  /** Boca de la cesta en el mundo (donde caen las hierbas o el pez). */
+  basketPos(out: THREE.Vector3) { const t = this.tools, b = t?.basket; return b ? b.localToWorld(out.set(0, t.basketAt === "hand" ? -0.2 : 0.02, 0)) : null; }
 
   private play(name: string, fade = 0.18, once = false, timeScale = 1) {
     const a = this.actions.get(name); if (!a) return;
@@ -337,6 +395,14 @@ export class Character {
     else if (this.swim) { if (!this.oneShot) this.play("Idle", 0.2); }
     else if (this.riding) { if (!this.oneShot) this.play("Sit_Chair_Idle", 0.2); }
     else if (this.airborne) this.play("Jump_Idle", 0.15);
+    else if (this.work && !this.oneShot) {
+      // pico: el golpe a dos manos recorrido según la fase; el resto, sobre el reposo (lo demás lo pone animateWork)
+      if (this.work.kind === "ore" && this.actions.has(CHOP_CLIP)) {
+        this.play(CHOP_CLIP, 0.2, false, 0);
+        const a = this.actions.get(CHOP_CLIP)!, d = a.getClip().duration;
+        a.time = (((this.work.ph - CHOP_PH + 1) % 1) * d);
+      } else this.play("Idle", 0.25);
+    }
     else if (!this.oneShot) {
       if (speed < 0.35) this.play(this.armed && this.actions.has("Idle") ? "Idle" : "Idle", 0.22);
       else if (speed < 3.2) this.play("Walking_A", 0.2, false, Math.max(0.6, speed / 1.7));
@@ -345,39 +411,162 @@ export class Character {
     this.mixer.update(dt);
     const sw = this.swim && !this.dead;
     if (sw || this.swimK > 0) this.animateSwim(dt, speed, sw);
+    this.animateWork(dt);
   }
 
-  /** Postura y brazada: se aplica después del mezclador, encima de la animación de reposo. */
-  private animateSwim(dt: number, speed: number, on: boolean) {
-    this.swimK = Math.max(0, Math.min(1, this.swimK + (on ? dt * 3.5 : -dt * 5)));
-    const h = this.holder, k = this.swimK, e = k * k * (3 - 2 * k);
-    if (k === 0) { h.position.set(0, 0, 0); h.rotation.set(0, 0, 0); return; }
-    this.swimMove += ((on && speed > 0.35 ? 1 : 0) - this.swimMove) * Math.min(1, dt * 4);
-    const m = this.swimMove, ph = (this.swimPh += dt * Math.PI * 2 * (0.7 + m * 0.5)), tilt = SWIM_TILT * m * e;
-    // pivote en la cadera: tumbado, el cuerpo queda a ras de agua; erguido, el agua llega a los hombros
-    const yc = HIP + (((HIP - SWIM_SINK) * (1 - m) + SWIM_PRONE_Y * m + Math.sin(ph * 0.5) * 0.03) - HIP) * e;
-    h.rotation.set(tilt, Math.sin(ph * 0.5) * 0.2 * m * e, 0, "XYZ");
-    h.position.set(0, yc - HIP * Math.cos(tilt), -HIP * Math.sin(tilt));
-    const b = (this.swimBones ??= Object.fromEntries(["upperarm.l", "upperarm.r", "lowerarm.l", "lowerarm.r", "upperleg.l", "upperleg.r", "lowerleg.l", "lowerleg.r", "head", "chest"].map(n => [n, this.model?.getObjectByName(n)])));
-    const mdl = this.model; if (!mdl) return;
-    for (const s of [1, -1]) { // s = 1: lado izquierdo (+x)
-      const p = ph + (s > 0 ? Math.PI : 0), side = s > 0 ? "l" : "r";
-      // brazo: crol (molinillo: recuperación por encima del agua) o, parado, remo suave con los brazos abiertos
-      const tread = -0.9 + Math.sin(p * 1.5) * 0.35, crawl = p + 0.3;
-      rotBone(mdl, b[`upperarm.${side}`], X, (tread * (1 - m) + crawl * m) * e);
-      rotBone(mdl, b[`upperarm.${side}`], Z, s * (1.25 * (1 - m) + 0.18 * m) * e);
-      rotBone(mdl, b[`lowerarm.${side}`], X, -(0.5 * (1 - m) + Math.max(0, Math.sin(p)) * 1.2 * m) * e);
-      // piernas: patada alterna (parado, pedaleo)
-      const lp = ph * 2.2 + (s > 0 ? Math.PI : 0);
-      rotBone(mdl, b[`upperleg.${side}`], X, (Math.sin(lp) * (0.55 * (1 - m) + 0.4 * m) - 0.35 * (1 - m)) * e);
-      rotBone(mdl, b[`lowerleg.${side}`], X, (0.5 + Math.sin(lp - 0.9) * 0.45) * e * (1 - m * 0.5));
+  /**
+   * Faenas: capa por código encima del mezclador (como el nado, deshace cada fotograma lo que puso en el anterior).
+   * Hierbas: agachado, tajo de hoz en arco a ras de suelo y gesto de echarlo a la cesta. Pesca: lanzar (atrás y
+   * adelante), sostener la caña, tensarse con la picada y tirar arriba al cobrar con la otra mano en el carrete.
+   * Desollar: de rodillas, cortando con el cuchillo. El pico usa el clip a dos manos (ver update). El cuerpo baja lo
+   * justo para que el pie de apoyo siga en el suelo.
+   */
+  private animateWork(dt: number) {
+    const mdl = this.model, h = this.holder;
+    const on = !!this.work && !this.dead && !this.riding && !this.swim;
+    this.workW = Math.max(0, Math.min(1, this.workW + (on ? dt * 5 : -dt * 4)));
+    for (const [bone, q] of this.workSaved) if (bone.quaternion.equals(q.after)) bone.quaternion.copy(q.base);
+    if (this.swimK === 0) h.position.y = 0;
+    const w = this.lastWork;
+    this.placeBasket();
+    if (this.workW === 0 || !w || !mdl) { this.workDy = 0; this.workSaved.clear(); return; }
+    const b = (this.workBones ??= Object.fromEntries(WORK_BONES.map(n => [n, mdl.getObjectByName(n)])));
+    for (const bone of Object.values(b)) {
+      if (!bone) continue;
+      let q = this.workSaved.get(bone); if (!q) this.workSaved.set(bone, q = { base: new THREE.Quaternion(), after: new THREE.Quaternion() });
+      q.base.copy(bone.quaternion);
     }
-    rotBone(mdl, b.head, X, -tilt * 0.75); // levanta la cabeza para mirar al frente
-    rotBone(mdl, b.chest, X, -tilt * 0.12);
+    const e = this.workW * this.workW * (3 - 2 * this.workW), ph = w.ph;
+    const crouch = w.kind === "herb" || w.kind === "skin";
+    if (crouch) { h.updateMatrixWorld(true); footLow(b, wv); }
+    const R = (bone: string, axis: THREE.Vector3, ang: number) => rotBone(mdl, b[bone], axis, ang * e);
+    if (w.kind === "herb") {
+      // en cuclillas, con las rodillas abiertas y el pie plano
+      for (const s of [1, -1]) { const sd = s > 0 ? "l" : "r"; R(`upperleg${sd}`, X, -1.25); R(`upperleg${sd}`, Z, s * 0.3); R(`lowerleg${sd}`, X, 2.05); R(`foot${sd}`, X, -0.8); }
+      R("spine", X, 0.58); R("chest", X, 0.14); R("head", X, -0.28);
+      // el tronco gira con el tajo (a la derecha al cargar, a la izquierda al barrer)
+      R("chest", Y, kf(ph, [[0, 0.25], [0.42, -0.5], [0.6, -0.4], [0.8, 0.45], [0.92, 0.5], [1, 0.25]]));
+      // brazo de la hoz: atrás y a la derecha, barrido rápido a ras de suelo (impacto en ph ≈ 0,72) y gesto hacia la cesta
+      R("upperarmr", Y, kf(ph, [[0, 0.7], [0.42, -1.1], [0.6, -0.95], [0.8, 0.55], [0.92, 0.95], [1, 0.7]]));
+      R("upperarmr", X, kf(ph, [[0, -1.05], [0.42, -0.55], [0.6, -0.75], [0.75, -1.0], [0.92, -1.15], [1, -1.05]]));
+      R("upperarmr", Z, -0.3);
+      R("lowerarmr", X, kf(ph, [[0, -0.95], [0.42, -1.2], [0.62, -0.35], [0.8, -0.3], [0.92, -0.9], [1, -0.95]]));
+      // la otra mano sostiene la cesta un poco por delante (la levanta al recibir lo cortado)
+      R("upperarml", X, -0.5 - bell(ph, 0.93, 0.08) * 0.25); R("upperarml", Z, 0.32); R("lowerarml", X, -0.75);
+    } else if (w.kind === "skin") {
+      // de rodillas (la derecha en el suelo), inclinado sobre la pieza; el cuchillo corta en tirones cortos
+      R("upperlegl", X, -1.45); R("lowerlegl", X, 1.5); R("footl", X, -0.05);
+      R("upperlegr", X, 0.05); R("upperlegr", Z, -0.12); R("lowerlegr", X, 1.55); R("footr", X, 0.7);
+      R("spine", X, 0.5); R("chest", X, 0.15); R("head", X, 0.1);
+      const cut = Math.sin(ph * Math.PI * 2), pull = Math.max(0, Math.sin(ph * Math.PI * 2 - 0.6));
+      R("upperarmr", X, -0.75 - cut * 0.22); R("upperarmr", Z, -0.15); R("lowerarmr", X, -0.7 + cut * 0.3);
+      R("upperarml", X, -0.65 + pull * 0.15); R("upperarml", Z, 0.2); R("lowerarml", X, -0.55 - pull * 0.25);
+    } else if (w.kind === "fish") {
+      const f = w.fish ?? { mode: "wait" as const, k: 0 }, k = f.k;
+      // brazo de la caña: X negativo la levanta hacia delante (-1,6 = horizontal, -2,7 = por encima de la cabeza, atrás)
+      let ax = -0.85, fx = -0.55, lx = -0.75, lz = 0.05, ly = -0.85, lfx = -0.95, lean = 0;
+      if (f.mode === "cast") { ax = kf(k, [[0, -0.85], [0.35, -2.75], [0.45, -2.8], [0.6, -1.25], [0.75, -1.05], [1, -0.85]]); fx = kf(k, [[0, -0.55], [0.4, -1.1], [0.6, -0.2], [1, -0.55]]); lean = kf(k, [[0, 0], [0.4, -0.12], [0.62, 0.18], [1, 0]]); lx = -0.55; }
+      else if (f.mode === "bite") { const j = Math.sin(k * 40) * 0.05; ax = -0.95 + j; fx = -0.5; lean = 0.08; }
+      else if (f.mode === "reel" || f.mode === "miss") { // tirón arriba y a recoger con la otra mano en la manivela
+        const up = kf(k, [[0, 0], [0.18, 1], [0.8, 0.85], [1, 0.3]]) * (f.mode === "reel" ? 1 : 0.6);
+        ax = -0.85 - up * 0.55; fx = -0.55 - up * 0.25; lean = -up * 0.15;
+        const crank = k * Math.PI * 2 * (f.mode === "reel" ? 3 : 2); lx = -0.85 + Math.sin(crank) * 0.12; lfx = -1.0 + Math.cos(crank) * 0.15;
+      } else ax += Math.sin(ph * Math.PI * 2) * 0.03; // esperando: respira
+      R("spine", X, lean); R("chest", X, lean * 0.4);
+      R("upperarmr", X, ax); R("upperarmr", Z, -0.18); R("lowerarmr", X, fx);
+      R("upperarml", X, lx); R("upperarml", Y, ly); R("upperarml", Z, lz); R("lowerarml", X, lfx);
+      R("head", X, f.mode === "wait" || f.mode === "bite" ? 0.12 : 0);
+    }
+    if (crouch) { // baja el cuerpo lo que se ha subido el pie más bajo (sigue en el suelo)
+      const before = wv.y; h.updateMatrixWorld(true); footLow(b, wv);
+      this.workDy = before - wv.y; if (this.swimK === 0) h.position.y = this.workDy;
+    } else this.workDy = 0;
+    for (const bone of Object.values(b)) { if (!bone) continue; const q = this.workSaved.get(bone); if (q) q.after.copy(bone.quaternion); }
+    this.placeBasket();
+  }
+  /** La cesta cuelga derecha de la mano izquierda (hierbas) o va a la cadera izquierda (pesca). */
+  private placeBasket() {
+    const t = this.tools, bk = t?.basket, mdl = this.model; if (!bk || !mdl) return;
+    const bone = mdl.getObjectByName(t.basketAt === "hand" ? "handslotl" : "hips"); if (!bone) return;
+    bone.updateWorldMatrix(true, false);
+    this.holder.worldToLocal(bone.getWorldPosition(bk.position));
+    if (t.basketAt === "hip") bk.position.add(HIP_BASKET); else bk.position.y += 0.02;
+    bk.rotation.set(0, t.basketAt === "hip" ? 0.4 : 0, 0);
+  }
+
+  /**
+   * Nado: se aplica después del mezclador, encima de la animación de reposo. Hundido hasta el cuello (el cuerpo queda bajo
+   * el suelo del lago); al avanzar, braza inclinado hacia delante con la cabeza fuera; parado, flota erguido moviendo
+   * brazos y piernas. La velocidad se suaviza con histéresis: los saltos de la red no le hacen cambiar de postura.
+   */
+  private animateSwim(dt: number, speed: number, on: boolean) {
+    this.swimK = Math.max(0, Math.min(1, this.swimK + (on ? dt * 3 : -dt * 4)));
+    const h = this.holder, k = this.swimK, e = k * k * (3 - 2 * k);
+    // los huesos que la animación de reposo no mueve conservan el giro del fotograma anterior: se deshace antes de
+    // aplicar el nuevo (si no, se acumula y la cabeza o las piernas acaban dando vueltas)
+    for (const [bone, q] of this.swimSaved) if (bone.quaternion.equals(q.after)) bone.quaternion.copy(q.base);
+    if (k === 0) { h.position.set(0, 0, 0); h.rotation.set(0, 0, 0); this.swimSpeed = 0; this.swimMove = 0; this.swimSaved.clear(); return; }
+    this.swimSpeed += (Math.min(8, speed) - this.swimSpeed) * Math.min(1, dt * 2.5);
+    const goal = this.swimSpeed > 1.2 ? 1 : this.swimSpeed < 0.5 ? 0 : this.swimMove > 0.5 ? 1 : 0;
+    this.swimMove += ((on ? goal : 0) - this.swimMove) * Math.min(1, dt * 2.2);
+    const m = this.swimMove, ph = (this.swimPh += dt * Math.PI * 2 * (0.55 + m * 0.35));
+    // pivote en el cuello (a ras de agua): se inclina hacia delante sin que la cabeza se hunda
+    const tilt = SWIM_TILT * m * e, neck = SWIM_NECK, bob = Math.sin(ph) * 0.04 * e;
+    h.rotation.set(tilt, 0, 0);
+    h.position.set(0, neck - neck * Math.cos(tilt) - (SWIM_SINK + bob) * e, -neck * Math.sin(tilt));
+    const mdl = this.model; if (!mdl) return;
+    const b = (this.swimBones ??= Object.fromEntries(["upperarml", "upperarmr", "lowerarml", "lowerarmr", "upperlegl", "upperlegr", "lowerlegl", "lowerlegr", "head"].map(n => [n, mdl.getObjectByName(n)])));
+    for (const bone of Object.values(b)) { // pose de partida de este fotograma (la del mezclador o la que tenía)
+      if (!bone) continue;
+      let q = this.swimSaved.get(bone); if (!q) this.swimSaved.set(bone, q = { base: new THREE.Quaternion(), after: new THREE.Quaternion() });
+      q.base.copy(bone.quaternion);
+    }
+    for (const s of [1, -1]) { // s = 1: lado izquierdo (+x)
+      const side = s > 0 ? "l" : "r", p = ph; // braza: los dos brazos a la vez
+      // brazos: avanzando, braza (adelante, abren y vuelven al pecho); parado, remo suave abiertos a los lados
+      const reach = Math.max(0, Math.sin(p)), sweep = Math.cos(p);
+      rotBone(mdl, b[`upperarm${side}`], X, (-1.35 - reach * 0.35) * m * e + Math.sin(p * 1.4) * 0.25 * (1 - m) * e);
+      rotBone(mdl, b[`upperarm${side}`], Z, s * ((0.25 + sweep * 0.35) * m + (1.15 + Math.sin(p * 1.4 + s) * 0.2) * (1 - m)) * e);
+      rotBone(mdl, b[`lowerarm${side}`], X, -(0.25 + (1 - reach) * 0.6 * m + 0.35 * (1 - m)) * e);
+      // piernas: patada de rana avanzando; parado, pedaleo alterno
+      const kick = Math.sin(p * 2 + (s > 0 ? 0 : Math.PI));
+      rotBone(mdl, b[`upperleg${side}`], X, (kick * 0.3 * (1 - m) + (0.25 + Math.sin(p) * 0.25) * m) * e);
+      rotBone(mdl, b[`lowerleg${side}`], X, (0.35 + kick * 0.25) * e);
+    }
+    rotBone(mdl, b.head, X, -tilt * 0.8); // la cabeza mira al frente aunque el cuerpo se incline
+    for (const bone of Object.values(b)) { if (!bone) continue; const q = this.swimSaved.get(bone); if (q) q.after.copy(bone.quaternion); }
   }
 }
-const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1);
-const SWIM_TILT = 1.3, HIP = 0.95, SWIM_SINK = SWIM.depth, SWIM_PRONE_Y = 0.17;
+const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
+const WORK_BONES = ["hips", "spine", "chest", "head", "upperarml", "upperarmr", "lowerarml", "lowerarmr", "upperlegl", "upperlegr", "lowerlegl", "lowerlegr", "footl", "footr"];
+/** Fase del clip del pico en la que empieza el golpe, para que el impacto caiga en RHYTHM.hit (0,72). */
+const CHOP_PH = (0.72 - CHOP_HIT + 1) % 1;
+/** Giro de cada herramienta dentro del hueso de la mano (marco handslot: mango en +Y, cabeza hacia +X). */
+// (medido con la mano en faena: caña ~40° sobre la horizontal hacia el agua, punta del pico hacia la roca al golpear)
+const TOOL_ROT: Record<GatherKind, [number, number, number]> = { fish: [0, 0, -0.62], herb: [0, 0, 0], ore: [0, 0.93, 0], skin: [0, 0, 0] };
+/** Punta de cada herramienta en su marco (de ahí salen chispas y hojas). */
+const TOOL_TIP: Record<GatherKind, [number, number, number]> = { fish: [0, 0, 0], herb: [0.5, 0.35, 0], ore: [0.42, 0.75, 0], skin: [0, 0.4, 0] };
+/** Cesta de pesca: a la izquierda de la cadera y algo por detrás (unidades del modelo). */
+const HIP_BASKET = new THREE.Vector3(0.4, 0.04, -0.12);
+const wv = new THREE.Vector3(), wv2 = new THREE.Vector3();
+/** Pie más bajo (posición en el mundo) en `out`. */
+function footLow(b: Record<string, THREE.Object3D | undefined>, out: THREE.Vector3) {
+  const l = b.footl?.getWorldPosition(out).y ?? 0, r = b.footr?.getWorldPosition(wv2).y ?? 0;
+  if (r < l) out.copy(wv2);
+  return out;
+}
+/** Curva por claves [t, valor] (t de 0 a 1, ordenadas) con tramos suavizados. */
+function kf(x: number, keys: number[][]) {
+  if (x <= keys[0]![0]!) return keys[0]![1]!;
+  for (let i = 1; i < keys.length; i++) {
+    const [t1, v1] = keys[i]! as [number, number];
+    if (x <= t1) { const [t0, v0] = keys[i - 1]! as [number, number], u = (x - t0) / Math.max(1e-6, t1 - t0), s = u * u * (3 - 2 * u); return v0 + (v1 - v0) * s; }
+  }
+  return keys[keys.length - 1]![1]!;
+}
+const bell = (x: number, c: number, w: number) => Math.exp(-(((x - c) / w) ** 2));
+/** Inclinación al nadar (rad), altura del cuello (m, unidades del modelo) y cuánto se hunde. */
+const SWIM_TILT = 0.6, SWIM_NECK = 0.98, SWIM_SINK = 0.78; // en metros del mundo (el modelo va a escala 0,85)
 const qa = new THREE.Quaternion(), qb = new THREE.Quaternion();
 /** Gira un hueso `ang` rad sobre un eje del espacio del modelo (X lateral, Z hacia delante) sin conocer sus ejes locales. */
 function rotBone(model: THREE.Object3D, bone: THREE.Object3D | undefined, axis: THREE.Vector3, ang: number) {

@@ -31,10 +31,21 @@ export const ITEMS: Record<string, ItemDef> = {
   pickaxe: { id: "pickaxe", name: "Pico de minero", tier: 1, cat: "tool" },
   sickle: { id: "sickle", name: "Hoz de recolector", tier: 1, cat: "tool" },
   skinning_knife: { id: "skinning_knife", name: "Cuchillo de desollar", tier: 1, cat: "tool" },
+  // cañas mejores (se compran a Tobías en Puerto Escama; ver RODS en gather.ts)
+  ash_rod: { id: "ash_rod", name: "Caña de fresno", tier: 2, cat: "tool" },
+  deep_rod: { id: "deep_rod", name: "Caña de altura", tier: 3, cat: "tool" },
+  leviathan_rod: { id: "leviathan_rod", name: "Caña del Leviatán", tier: 4, cat: "tool" },
   // recolección (oficios)
   trout: { id: "trout", name: "Trucha", tier: 1, cat: "fish", basePrice: 4 },
   carp: { id: "carp", name: "Carpa", tier: 1, cat: "fish", basePrice: 3 },
   golden_pike: { id: "golden_pike", name: "Lucio dorado", tier: 3, cat: "fish", basePrice: 30 },
+  // pescado de mar (Aldamar): de costa y de altura
+  sardine: { id: "sardine", name: "Sardina", tier: 1, cat: "fish", basePrice: 5 },
+  sea_bream: { id: "sea_bream", name: "Dorada", tier: 2, cat: "fish", basePrice: 9 },
+  octopus: { id: "octopus", name: "Pulpo", tier: 3, cat: "fish", basePrice: 28 },
+  tuna: { id: "tuna", name: "Atún", tier: 3, cat: "fish", basePrice: 16 },
+  swordfish: { id: "swordfish", name: "Pez espada", tier: 4, cat: "fish", basePrice: 34 },
+  black_pearl: { id: "black_pearl", name: "Perla negra", tier: 5, cat: "fish", basePrice: 90 },
   iron_ore: { id: "iron_ore", name: "Mineral de hierro", tier: 1, cat: "ore", basePrice: 6 },
   coal: { id: "coal", name: "Carbón", tier: 1, cat: "ore", basePrice: 5 },
   silver_nugget: { id: "silver_nugget", name: "Pepita de plata", tier: 3, cat: "ore", basePrice: 40 },
@@ -104,6 +115,8 @@ export type Inventory = Record<string, number>;
 export interface InvState {
   inv: Inventory; equip: Equip; level: number; xp: number; xpNext: number;
   quest?: string; questCount: number; completedQuests: string[];
+  /** Misiones secundarias activas y su progreso. */
+  sides?: { id: string; n: number }[];
   job?: string; jobLevel?: number; jobXp?: number; jobXpNext?: number;
   /** Besantes (moneda). Opcional solo mientras el servidor no lo envíe. */
   coins?: number;

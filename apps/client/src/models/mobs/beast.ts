@@ -38,6 +38,8 @@ export const ball = (r: number, seg = 6) => shared(`s${r},${seg}`, () => new THR
 
 const SHADOW_M = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -12, polygonOffsetUnits: -12 });
 const HIT_M = new THREE.MeshBasicMaterial({ visible: false });
+/** Destello de un golpe normal (rojo cálido); los fuertes (habilidad o crítico) destellan en blanco. */
+export const HURT_RED = 0xff4a32;
 
 export abstract class Beast implements MobModel {
   readonly group = new THREE.Group();
@@ -55,6 +57,7 @@ export abstract class Beast implements MobModel {
   protected fall = 0; // 0 en pie .. 1 caído
   protected dead = false;
   private flash = 0;
+  private flashHex = 0xffffff;
   private settled = false;
   private mats: THREE.MeshStandardMaterial[] = [];
   protected eyes: THREE.MeshStandardMaterial[] = [];
@@ -74,7 +77,7 @@ export abstract class Beast implements MobModel {
   protected mesh(g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D, x = 0, y = 0, z = 0) { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); parent.add(o); return o; }
   protected node(parent: THREE.Object3D, x = 0, y = 0, z = 0) { const o = new THREE.Group(); o.position.set(x, y, z); parent.add(o); return o; }
 
-  hurt(strong = false) { this.flash = 1; this.rec = strong ? 1.5 : 1; }
+  hurt(strong = false) { this.flash = strong ? 1.25 : 1; this.flashHex = strong ? 0xffffff : HURT_RED; this.rec = strong ? 1.5 : 1; }
   attack() { if (!this.dead) this.atk = 0; }
   setDead(d: boolean) { if (d === this.dead) return; this.dead = d; this.settled = false; if (!d) { this.fall = 0; this.atk = -1; } }
 
@@ -95,7 +98,7 @@ export abstract class Beast implements MobModel {
     this.fall = this.dead ? Math.min(1, this.fall + dt * 1.7) : 0;
     if (this.flash > 0 || this.mats[0]!.emissiveIntensity > 0) {
       this.flash = Math.max(0, this.flash - dt * 6);
-      for (const m of this.mats) { m.emissive.setHex(0xffffff); m.emissiveIntensity = this.flash * 0.8; }
+      for (const m of this.mats) { m.emissive.setHex(this.flashHex); m.emissiveIntensity = Math.min(1, this.flash) * 0.8; }
     }
     const k = this.dead ? 1 - this.fall * 0.95 : 1; for (const e of this.eyes) e.emissiveIntensity = this.eyeI * k;
     this.anim(dt, speed);

@@ -1,11 +1,14 @@
 import {
-  BUFFS, EMOTES, WORLD_EVENTS, START_SKILLS, equippedSkills, skillKey, skillOptions, canRankUp, freePoints, validSkills, SKILL_SLOTS, type SkillState, RARITIES, baseItem, rollRichness, FLY, GATHER, REST_AFTER_HIT, REST_REGEN, SEATS, SEAT_RANGE, TOWNSFOLK_SEATS, GATHER_NODES, GATHER_TOOL, GATHER_RARE_XP, GATHER_XP, ITEMS, RARE_GATHER, gatherOfJob, gatherTime, rollGather, MOB, MOB_IDS, MOB_SPAWN_POINTS, mobOf, type MobId, NPCS, PLAYER, QUESTS, SPAWN_POINT, TALK_RANGE, TICK_MS, blessedLook, classOf, clampWorld, dist, inSafeZone, jobOf, jobXpForNext, npcOf, playerStats, questOf, resolveCollisions, skillsOf, MOUNTS, mountOf, SWIM, inWater, LAKE, MARKET_RANGE, DRAGON, DRAGON_LAIR, type MountId, MARKET_RATE_MS, isTradable, passiveOf, stepMover, validLook, xpForNext,
+  BUFFS, EMOTES, WORLD_EVENTS, START_SKILLS, equippedSkills, skillKey, skillOptions, canRankUp, freePoints, validSkills, SKILL_SLOTS, type SkillState, RARITIES, baseItem, rollRichness, FLY, GATHER, REST_AFTER_HIT, REST_REGEN, SEATS, SEAT_RANGE, TOWNSFOLK_SEATS, GATHER_NODES, GATHER_TOOL, FISHING, fishBiteDelay, RHYTHM, hasRhythm, rhythmAt, GATHER_RARE_XP, GATHER_XP, ITEMS, RARE_GATHER, gatherOfJob, gatherTime, rollGather, MOB, MOB_IDS, MOB_SPAWN_POINTS, mobOf, type MobId, NPCS, PLAYER, QUESTS, SPAWN_POINT, TALK_RANGE, TICK_MS, blessedLook, classOf, clampXZ, clampFlyY, DEEP_SPAWN, HIGHLANDS_X, DEEP_REGION_X, inIslesRegion, PORT_SPAWN, gateAt, TRAVEL_COOLDOWN, type TravelGate, isBoat, type BoatId, BOAT_BOW, BOAT_BEAM, boatFits, SHOPS, SHOP_RANGE, fishPrice, RODS, bestRod, hasTool, DEEP_ROD_TIER, dist, inSafeZone, jobOf, jobXpForNext, npcOf, playerStats, questOf, resumeMain, questLock, questDone, turnInOf, offersOf, MAX_SIDE_QUESTS, type QuestDef, resolveCollisions, skillsOf, MOUNTS, mountOf, SWIM, inWater, LAKE, MARKET_RANGE, DRAGON, DRAGON_LAIR, type MountId, MARKET_RATE_MS, isTradable, passiveOf, stepMover, validLook, xpForNext, VIEW_RADIUS,
+  DODGE, COMBO, dodgeStep, inTeleZone, type MobDef, type TeleZone,
+  ARCANE_BONUS, BURN, CHAIN, SLOW, FX_BURN, FX_SLOW, burnTickDmg, chainTargets, elementOf, type ElementId,
+  shipPoses, aboardShip, carryPoint, shipTurn, shipConstrain, type ShipPose,
 } from "@mmorpg/shared";
 import type { CharStore } from "./store";
 import { Auth, type AuthResult } from "./auth";
 import type { Account } from "./store";
 import { MarketBook, type MkResult } from "./market";
-import type { BuffId, GatherKind, Pose, WorldEventId, ClientMsg, EntityState, Equip, GameEvent, Inventory, LookSel, Mover, ServerMsg, SkillDef } from "@mmorpg/shared";
+import type { BuffId, GatherKind, Pose, WorldEventId, ClientMsg, EntityState, EntityWire, Equip, GameEvent, Inventory, LookSel, Mover, ServerMsg, SkillDef } from "@mmorpg/shared";
 
 interface Ent extends Mover {
   id: number;
@@ -35,32 +38,62 @@ interface Ent extends Mover {
   lastAuthMs: number; // última solicitud de cuenta (para frenar abusos)
   stun: number; // seg aturdido
   sel: number | null; // entidad seleccionada (sin atacar)
-  quest?: string; questCount: number; completedQuests: string[]; // misión activa, progreso y completadas
+  quest?: string; questCount: number; completedQuests: string[]; // misión principal activa, progreso y completadas
+  sides: { id: string; n: number }[]; // secundarias activas
   job?: string; jobLevel: number; jobXp: number;
   buff: BuffId | null; buffLeft: number;
   named: boolean; // ya tiene nombre reservado (puede faltarle elegir clase y aspecto)
   look?: LookSel;
   persistent: boolean; // true cuando ya tiene nombre, clase y aspecto: hasta entonces no existe para los demás
   ix: number; iz: number; // entrada WASD (dirección en el mundo)
+  mx: number; mz: number; mk: number; // entrada de este tick ya consumida antes del último cambio (mk: fracción del tick), ver subTick
   lastInput: number; // tick
   lastJump: number; // tick
   ry: number; // orientación
-  swim: boolean; // nadando en el lago
+  swim: boolean; // nadando (lago o mar)
+  boat: BoatId | null; // navegando en su barca
+  travelCd: number; // s sin poder cruzar otra puerta (portal o escalera)
+  lastShop: number; // última compra o venta en una tienda (ms)
   fly: boolean; y: number; iy: number; // escoba: montado, altura y entrada vertical
   regenAcc: number; // vida regenerada pendiente (fracción de punto)
-  gather: { kind: GatherKind; node?: number; corpse?: number; left: number; x: number; z: number } | null; // faena en curso
+  // faena en curso. start: tick en que empezó · pesca: bite = tick de la picada, bit = ya picó · ritmo: n = último golpe pulsado
+  gather: { kind: GatherKind; node?: number; corpse?: number; left: number; x: number; z: number; start: number; bite: number; bit: boolean; n: number } | null;
+  rtt: number; // ida y vuelta de la red que mide el cliente (s, acotado): margen para la picada y el ritmo
   skinned: boolean; // lobo abatido ya desollado
   pose: Pose | null; seat: number | null; poseRy: number; // descansando (banco, suelo o tumbado)
   lastHit: number; // tick del último golpe recibido (descansar solo cura fuera de combate)
   restAcc: number; // vida recuperada descansando pendiente (fracción de punto)
   mounts: MountId[]; mountSel: MountId | null; // monturas ganadas (el dragón) y la elegida (null: la de la clase)
   breathCd: number; // jefe: seg hasta el próximo aliento de fuego
+  // Combate (ver docs/adr-002-combate.md)
+  dodge: { dx: number; dz: number; t: number } | null; dodgeCd: number; iframe: number; // rodada en curso, su recarga y la invulnerabilidad que queda (s)
+  combo: { tgt: number | null; n: number; moveT: number; last: number }; // auto-ataque: golpes seguidos al mismo objetivo, s moviéndose desde el último y tick del último
+  spCd: number; tele: (TeleZone & { left: number }) | null; dash: { dx: number; dz: number; left: number } | null; // criaturas: ataque anunciado (recarga, preparación) y salto/embestida
+  fleeT: number; fled: boolean; // huyendo (s que quedan) y si ya huyó en esta vida
+  strafe: number; strafeT: number; // paso lateral entre golpes (-1, 0, 1) y cuándo cambiarlo
+  // Elementos (ver elements.ts y docs/adr/002-combate.md, «Habilidades y elementos»)
+  burn: { from: number; dmg: number; left: number; t: number } | null; // quemadura: quién, daño por tic, tics que quedan y s hasta el siguiente
+  slow: number; // s de ralentización que quedan (escarcha; solo criaturas; no corren mientras está aturdida)
 }
 
-const INPUT_TIMEOUT_TICKS = 10; // si el cliente deja de enviar entrada, se detiene
+const INPUT_TIMEOUT_TICKS = 20; // si el cliente deja de enviar entrada (latido cada 200 ms), se detiene: 1 s aguanta el jitter
+/** Snapshot: cada cuántos ticks se reenvía entera una entidad aunque no cambien sus campos fijos (red de seguridad). */
+const FULL_EVERY_TICKS = 40;
+/** Quien aún no ha entrado (pantalla de inicio) recibe el mundo de fondo cada tantos ticks, sin eventos. */
+const LOGIN_SNAPSHOT_EVERY = 10;
+const VIEW_R2 = VIEW_RADIUS * VIEW_RADIUS, VIEW_R2_KEEP = (VIEW_RADIUS + 15) ** 2;
+/** Lo que se envió a un receptor: id -> firma de campos fijos, tick del último envío completo y del último envío. */
+interface SentMemo { persistent: boolean; ents: Map<number, { sig: string; full: number; seen: number }> }
+/** Una entidad preparada para el snapshot de este tick (se comparte entre receptores). */
+interface WireEnt { e: Ent; full: EntityState; short: EntityWire; sig: string }
 const JUMP_COOLDOWN_TICKS = 12;
 
+
 const DT = TICK_MS / 1000;
+/** Criaturas: distancia a la que acuden a ayudar (y celda de su rejilla), velocidad del salto/embestida y segundos de huida. */
+const HELP_R = 12, DASH_SPEED = 22, FLEE_SEC = 4;
+const cellKey = (ix: number, iz: number) => (ix + 512) * 1024 + (iz + 512);
+const cellOf = (x: number, z: number) => cellKey(Math.floor(x / HELP_R), Math.floor(z / HELP_R));
 const SAVE_EVERY_TICKS = Math.round(10 / DT);
 
 // Una Zone es independiente del transporte y del almacenamiento: recibe un `send` y un `store`.
@@ -68,10 +101,17 @@ export class Zone {
   private ents = new Map<number, Ent>();
   private nextId = 1;
   private tick = 0;
+  /** Servidor real (tick por reloj): la entrada que llega a mitad de tick cuenta desde su llegada, no desde el tick entero.
+   *  Así un paso de 2 s mueve lo mismo aquí que en la predicción del cliente (sin el ±0,3 m de redondear a ticks). */
+  subTick = false;
+  private stepAt = 0;
+  /** Barcos de línea en el tick anterior (ver ships.ts: la pose sale solo del tiempo, tick × TICK_MS). */
+  private ships: ShipPose[] | null = null;
   private events: GameEvent[] = [];
   private market: MarketBook;
   private mkLast = new Map<number, number>(); // último mensaje de mercado por jugador (ms)
   private boardAt = 0;
+  private sent = new Map<number, SentMemo>(); // por receptor: qué entidades se le enviaron el tick anterior
 
   private auth: Auth;
   /** `requireAuth`: hay que iniciar sesión para jugar (el servidor real; las pruebas en proceso entran sin cuenta). */
@@ -92,6 +132,7 @@ export class Zone {
   private spawnMob(id: MobId, x: number, z: number, name?: string): Ent {
     const d = mobOf(id), e = this.spawn("mob", name ?? d.name, x, z, d.hp);
     e.mob = id; e.level = d.level; e.dmg = d.damage;
+    e.spCd = d.special.cd * (0.3 + Math.random() * 0.7); // que no lo preparen todas a la vez
     return e;
   }
   private spawn(kind: Ent["kind"], name: string, x: number, z: number, maxHp: number): Ent {
@@ -99,8 +140,10 @@ export class Zone {
       id: this.nextId++, kind, name, level: 1, x, z, tx: x, tz: z, hp: maxHp, maxHp,
       dmg: kind === "mob" ? MOB.damage : PLAYER.damage, defense: 0,
       dead: false, respawnAt: 0, cooldownLeft: 0, target: null, spawnX: x, spawnZ: z,
-      xp: 0, coins: 0, inv: {}, equip: {}, skillCd: [0, 0, 0, 0], skills: START_SKILLS(), account: null, authBusy: false, acc: null, lastAuthMs: 0, stun: 0, sel: null, quest: "guild", questCount: 0, completedQuests: [], jobLevel: 1, jobXp: 0, buff: null, buffLeft: 0, named: false, persistent: false,
-      ix: 0, iz: 0, lastInput: 0, lastJump: -100, ry: 0, swim: false, fly: false, y: 0, iy: 0, regenAcc: 0, gather: null, skinned: false, pose: null, seat: null, poseRy: 0, lastHit: -1e9, restAcc: 0, mounts: [], mountSel: null, breathCd: DRAGON.breath.every,
+      xp: 0, coins: 0, inv: {}, equip: {}, skillCd: [0, 0, 0, 0], skills: START_SKILLS(), account: null, authBusy: false, acc: null, lastAuthMs: 0, stun: 0, sel: null, quest: "guild", questCount: 0, completedQuests: [], sides: [], jobLevel: 1, jobXp: 0, buff: null, buffLeft: 0, named: false, persistent: false,
+      ix: 0, iz: 0, mx: 0, mz: 0, mk: 0, lastInput: 0, lastJump: -100, ry: 0, swim: false, boat: null, travelCd: 0, lastShop: 0, fly: false, y: 0, iy: 0, regenAcc: 0, gather: null, rtt: 0, skinned: false, pose: null, seat: null, poseRy: 0, lastHit: -1e9, restAcc: 0, mounts: [], mountSel: null, breathCd: DRAGON.breath.every,
+      dodge: null, dodgeCd: 0, iframe: 0, combo: { tgt: null, n: 0, moveT: 0, last: 0 }, spCd: 0, tele: null, dash: null, fleeT: 0, fled: false, strafe: 0, strafeT: 0,
+      burn: null, slow: 0,
     };
     this.ents.set(e.id, e);
     return e;
@@ -125,6 +168,7 @@ export class Zone {
     if (e) { this.standUp(e); this.save(e); }
     this.ents.delete(id);
     this.mkLast.delete(id);
+    this.sent.delete(id);
     for (const o of this.ents.values()) if (o.target === id) o.target = null;
   }
 
@@ -138,15 +182,44 @@ export class Zone {
     if (e.kind !== "player") return;
     this.send(e.id, {
       t: "inv", inv: e.inv, equip: e.equip, level: e.level, xp: e.xp, xpNext: xpForNext(e.level),
-      quest: e.quest, questCount: e.questCount, completedQuests: e.completedQuests,
+      quest: e.quest, questCount: e.questCount, completedQuests: e.completedQuests, sides: e.sides,
       job: e.job, jobLevel: e.jobLevel, jobXp: e.jobXp, jobXpNext: jobXpForNext(e.jobLevel), coins: e.coins,
       skills: e.skills, skillPoints: freePoints(e.level, e.skills), mounts: e.mounts, mount: e.mountSel,
     });
   }
   /** Montura con la que va: la ganada que haya elegido o, si no, la de su clase. */
-  private mountFor(e: Ent): MountId { return e.mountSel && e.mounts.includes(e.mountSel) ? e.mountSel : mountOf(e.look); }
+  private mountFor(e: Ent): MountId { return e.mountSel && !isBoat(e.mountSel) && e.mounts.includes(e.mountSel) ? e.mountSel : mountOf(e.look); }
+  /** La barca más rápida que tiene (o null). */
+  private bestBoat(e: Ent): BoatId | null {
+    let best: BoatId | null = null;
+    for (const m of e.mounts) if (isBoat(m) && (!best || MOUNTS[m].speedMult > MOUNTS[best].speedMult)) best = m;
+    return best;
+  }
+  /** Punto más cercano a (x, z), a menos de `maxR` m, que cumple `ok` y no está dentro de un obstáculo. */
+  private nearSpot(x: number, z: number, maxR: number, ok: (x: number, z: number) => boolean) {
+    for (let r = 0.75; r <= maxR; r += 0.75) for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      if (!ok(px, pz)) continue;
+      const [cx, cz] = resolveCollisions(px, pz, 0.4);
+      if (Math.hypot(cx - px, cz - pz) < 0.05) return { x: px, z: pz };
+    }
+    return null;
+  }
+  /** ¿Cabe la barca en (x, z) mirando a ry? El centro y la proa tienen que estar en el agua. */
+  private boatFits(b: BoatId, x: number, z: number, ry: number) {
+    return boatFits(BOAT_BOW[b], BOAT_BEAM[b], x, z, ry);
+  }
+  /** Cruza una puerta (portal o escalera): aparece en su destino. */
+  private travel(e: Ent, g: TravelGate) {
+    this.standUp(e);
+    e.gather = null; e.target = null; e.dodge = null; e.swim = false;
+    e.x = e.tx = g.dest.x; e.z = e.tz = g.dest.z; e.ry = g.dest.ry;
+    e.y = Math.max(g.dest.y ?? 0, e.fly && MOUNTS[this.mountFor(e)].flies ? (g.dest.y ?? 0) + FLY.minY : 0);
+    e.travelCd = TRAVEL_COOLDOWN;
+    this.events.push({ e: "travel", id: e.id, gate: g.id });
+  }
   private save(e: Ent) {
-    if (e.kind === "player" && e.persistent) this.store.save(e.name, { level: e.level, xp: e.xp, inv: e.inv, equip: e.equip, look: e.look, quest: e.quest, questCount: e.questCount, completedQuests: e.completedQuests, job: e.job, jobLevel: e.jobLevel, jobXp: e.jobXp, coins: e.coins, skillRanks: e.skills, account: e.account, mounts: { have: e.mounts, sel: e.mountSel } });
+    if (e.kind === "player" && e.persistent) this.store.save(e.name, { level: e.level, xp: e.xp, inv: e.inv, equip: e.equip, look: e.look, quest: e.quest, questCount: e.questCount, completedQuests: e.completedQuests, sideQuests: e.sides, job: e.job, jobLevel: e.jobLevel, jobXp: e.jobXp, coins: e.coins, skillRanks: e.skills, account: e.account, mounts: { have: e.mounts, sel: e.mountSel } });
   }
   private addItem(e: Ent, item: string, qty: number) { e.inv[item] = (e.inv[item] ?? 0) + qty; }
   private takeItem(e: Ent, item: string): boolean {
@@ -323,7 +396,10 @@ export class Zone {
     const mo = d?.mounts as { have?: unknown; sel?: unknown } | undefined; // monturas ganadas: solo ids válidos
     p.mounts = Array.isArray(mo?.have) ? (mo.have as unknown[]).filter((m): m is MountId => typeof m === "string" && m in MOUNTS) : [];
     p.mountSel = typeof mo?.sel === "string" && p.mounts.includes(mo.sel as MountId) ? mo.sel as MountId : null;
-    p.quest = d?.quest ?? "guild"; p.questCount = d?.questCount ?? 0; p.completedQuests = d?.completedQuests ?? [];
+    p.completedQuests = d?.completedQuests ?? [];
+    // principal: la guardada o, si no hay (partida que acabó la historia antes de añadir capítulos), la siguiente sin hacer
+    p.quest = questOf(d?.quest)?.kind === "main" ? d!.quest : resumeMain(p.completedQuests); p.questCount = d?.quest === p.quest ? d?.questCount ?? 0 : 0;
+    p.sides = (d?.sideQuests ?? []).filter(s => questOf(s.id)?.kind === "side" && !p.completedQuests.includes(s.id)).slice(0, MAX_SIDE_QUESTS);
     p.job = d?.job; p.jobLevel = d?.jobLevel ?? 1; p.jobXp = d?.jobXp ?? 0;
     this.giveTool(p, false); // quien ya tenía oficio de antes de las herramientas la recibe al entrar
     if (p.look) this.enter(p);
@@ -349,6 +425,10 @@ export class Zone {
     const p = this.ents.get(id);
     if (!p || p.kind !== "player") return;
     switch (msg.t) {
+      case "ping": // latencia: se responde al momento, sin esperar al tick
+        if (typeof msg.n === "number" && Number.isFinite(msg.n)) this.send(p.id, { t: "pong", n: msg.n });
+        if (typeof msg.rtt === "number" && Number.isFinite(msg.rtt)) p.rtt = Math.max(0, Math.min(FISHING.maxLag, msg.rtt / 1000)); // acotado: mentir no da más de maxLag
+        break;
       case "register": {
         if (p.account !== null) return;
         const now = Date.now(); if (now - p.lastAuthMs < 2000) return; p.lastAuthMs = now; // sin avalanchas de solicitudes
@@ -403,37 +483,76 @@ export class Zone {
       case "input": {
         if (!p.persistent || ![msg.dx, msg.dz, msg.ry].every(Number.isFinite)) return;
         const m = Math.hypot(msg.dx, msg.dz), k = m > 1 ? 1 / m : 1; // nunca más rápido que la velocidad máxima
+        if (this.subTick) { // lo que ya se anduvo de este tick con la entrada anterior
+          const f = Math.max(p.mk, Math.min(1, (performance.now() - this.stepAt) / TICK_MS));
+          p.mx += p.ix * (f - p.mk); p.mz += p.iz * (f - p.mk); p.mk = f;
+        }
         p.ix = msg.dx * k; p.iz = msg.dz * k; p.ry = msg.ry; p.lastInput = this.tick;
         p.iy = typeof msg.dy === "number" && Number.isFinite(msg.dy) ? Math.max(-1, Math.min(1, msg.dy)) : 0;
         break;
       }
       case "pickMount": {
         if (!p.persistent || p.dead) return;
-        const id = msg.id === null ? null : typeof msg.id === "string" && p.mounts.includes(msg.id) ? msg.id : undefined;
+        const id = msg.id === null ? null : typeof msg.id === "string" && p.mounts.includes(msg.id) && !isBoat(msg.id) ? msg.id : undefined; // las barcas no son montura de tierra
         if (id === undefined) return;
         if (p.fly && p.y > 2.5 && !MOUNTS[id ?? mountOf(p.look)].flies) { this.events.push({ e: "note", to: p.id, text: "Aterriza antes de cambiar a una montura que no vuela." }); return; }
         p.mountSel = id; this.sendInv(p); this.save(p);
         break;
       }
       case "mount":
-        if (!p.persistent || p.dead || p.swim) return; // en el agua no se monta
+        if (!p.persistent || p.dead || p.swim || p.boat) return; // en el agua no se monta
         p.fly = msg.on === true;
         if (p.fly) p.target = null; // montado no se combate
         break;
+      case "boat": {
+        if (!p.persistent || p.dead) return;
+        if (msg.on === true) {
+          if (p.boat) return;
+          const b = this.bestBoat(p);
+          if (!b) { this.note(p, "No tienes barca. La carpintera de ribera de Puerto Escama las vende."); return; }
+          if (p.fly && p.y > 2.5) { this.note(p, "Aterriza antes de subir a tu barca."); return; }
+          // un hueco donde la barca quepa mire hacia donde mire (si no, al girar junto a un muelle se quedaría encajada)
+          const free = (x: number, z: number) => [0, 1, 2, 3].every(k => this.boatFits(b, x, z, (k * Math.PI) / 2 + Math.PI / 4)) && [0, 1, 2, 3].every(k => this.boatFits(b, x, z, (k * Math.PI) / 2));
+          const spot = free(p.x, p.z) ? { x: p.x, z: p.z } : this.nearSpot(p.x, p.z, 6, free);
+          if (!spot) { this.note(p, "Acércate al agua para subir a tu barca."); return; }
+          this.standUp(p);
+          p.fly = false; p.y = 0; p.swim = false; p.gather = null; p.target = null; p.dodge = null;
+          if (spot.x !== p.x || spot.z !== p.z) p.ry = Math.atan2(spot.x - p.x, spot.z - p.z); // la proa hacia el agua
+          p.x = p.tx = spot.x; p.z = p.tz = spot.z; p.boat = b;
+        } else {
+          if (!p.boat) return;
+          const land = this.nearSpot(p.x, p.z, 5, (x, z) => !inWater(x, z));
+          p.boat = null; p.gather = null;
+          if (land) { p.x = p.tx = land.x; p.z = p.tz = land.z; } // si no hay tierra cerca, al agua: a nado
+        }
+        break;
+      }
+      case "shopBuy": this.shopBuy(p, String(msg.npc), String(msg.id)); break;
+      case "shopSell": this.shopSell(p, String(msg.npc), String(msg.item), Number(msg.qty)); break;
       case "jump":
         // a pie o en montura de tierra (el caballo salta con su jinete); en la escoba, Espacio sube
-        if (!p.persistent || p.dead || (p.fly && MOUNTS[this.mountFor(p)].flies) || p.swim || this.tick - p.lastJump < JUMP_COOLDOWN_TICKS) return;
+        if (!p.persistent || p.dead || p.boat || (p.fly && MOUNTS[this.mountFor(p)].flies) || p.swim || this.tick - p.lastJump < JUMP_COOLDOWN_TICKS) return;
         p.lastJump = this.tick;
         this.events.push({ e: "jump", id });
         break;
+      case "dodge": {
+        // rodada: no nadando, montado, sentado, aturdido ni muerto (margen de 0,15 s por el jitter de la red)
+        if (!p.persistent || p.dead || p.fly || p.swim || p.boat || p.stun > 0 || p.pose || p.dodge || p.dodgeCd > 0.15 || ![msg.dx, msg.dz].every(Number.isFinite)) return;
+        const m = Math.hypot(msg.dx, msg.dz);
+        const dx = m < 0.1 ? -Math.sin(p.ry) : msg.dx / m, dz = m < 0.1 ? -Math.cos(p.ry) : msg.dz / m; // quieto: hacia atrás
+        p.dodge = { dx, dz, t: 0 }; p.dodgeCd = DODGE.cd; p.iframe = DODGE.iframes;
+        p.gather = null; p.tx = p.x; p.tz = p.z; // cancela la faena y el destino del clic (el objetivo se mantiene)
+        this.events.push({ e: "dodge", id, dx: Math.round(dx * 100) / 100, dz: Math.round(dz * 100) / 100 });
+        break;
+      }
       case "moveTo":
         if (!p.persistent || p.dead || !Number.isFinite(msg.x) || !Number.isFinite(msg.z)) return;
         p.target = null;
-        p.tx = clampWorld(msg.x); p.tz = clampWorld(msg.z); // validar siempre en el servidor
+        [p.tx, p.tz] = clampXZ(msg.x, msg.z); // validar siempre en el servidor
         break;
       case "attack": {
         const t = this.ents.get(msg.target);
-        if (!p.persistent || p.dead || p.fly || p.swim || !t || t.id === p.id || t.dead || t.fly) return;
+        if (!p.persistent || p.dead || p.fly || p.swim || p.boat || !t || t.id === p.id || t.dead || t.fly) return;
         if (inSafeZone(p.x, p.z) || inSafeZone(t.x, t.z)) return; // ciudad: sin combate
         p.target = t.id; p.sel = t.id;
         break;
@@ -442,12 +561,13 @@ export class Zone {
         const slot = Number(msg.slot), eq = Number.isInteger(slot) ? equippedSkills(p.look, p.skills)[slot] : undefined;
         if (!eq || eq.rank < 1) return; // la definitiva (y cualquier habilidad) hay que aprenderla
         const sk = eq.sk;
-        if (!p.persistent || p.dead || p.fly || p.swim || p.stun > 0 || p.skillCd[slot]! > 0) return;
+        if (!p.persistent || p.dead || p.fly || p.swim || p.boat || p.stun > 0 || p.skillCd[slot]! > DT) return; // un tick de margen: la tecla pulsada justo al acabar la recarga vale
+        this.lastChain = [];
         const to = this.cast(p, sk);
         if (to === false) return; // sin objetivo válido: no gasta el enfriamiento
         p.gather = null; // combatir interrumpe la faena
         p.skillCd[slot] = sk.cd * (passiveOf(p.look)?.cdMult ?? 1);
-        this.events.push({ e: "cast", id, slot, k: eq.key, to: to ?? undefined });
+        this.events.push({ e: "cast", id, slot, k: eq.key, to: to ?? undefined, chain: this.lastChain.length ? this.lastChain : undefined });
         break;
       }
       case "select":
@@ -518,8 +638,28 @@ export class Zone {
         this.startGather(p, msg.node, msg.corpse);
         break;
       }
+      case "hook": {
+        this.hook(p);
+        break;
+      }
       case "sit": {
         this.sit(p, Number(msg.seat));
+        break;
+      }
+      case "questAccept": {
+        if (!p.persistent || p.dead) return;
+        const q = questOf(msg.id), npc = q && npcOf(q.giver);
+        if (!q || !npc || dist(p.x, p.z, npc.x, npc.z) > TALK_RANGE + 1) return;
+        if (!offersOf(npc.id, this.questPlayer(p), p.sides.map(s => s.id)).some(o => o.q.id === q.id && !o.lock)) return;
+        if (p.sides.length >= MAX_SIDE_QUESTS) { this.note(p, `Ya llevas ${MAX_SIDE_QUESTS} misiones secundarias: termina o abandona alguna.`); return; }
+        p.sides.push({ id: q.id, n: 0 });
+        this.sendInv(p); this.save(p);
+        break;
+      }
+      case "questAbandon": {
+        if (!p.persistent) return;
+        const before = p.sides.length; p.sides = p.sides.filter(s => s.id !== msg.id);
+        if (p.sides.length !== before) { this.sendInv(p); this.save(p); }
         break;
       }
       case "questProgress": {
@@ -591,10 +731,44 @@ export class Zone {
     if (!res.ok || msg.t !== "mkOpen") this.send(p.id, { t: "mkResult", ok: res.ok, reason: res.reason, text: res.text });
   }
 
+  // ---- Tiendas de Puerto Escama (shop.ts) ----
+  private shopCheck(p: Ent, npcId: string) {
+    if (!p.persistent || p.dead) return undefined;
+    const now = Date.now(); if (now - p.lastShop < 150) return undefined; p.lastShop = now;
+    const npc = npcOf(npcId), shop = SHOPS[npcId];
+    if (!npc || !shop) return undefined;
+    if (dist(p.x, p.z, npc.x, npc.z) > SHOP_RANGE + 0.5) { this.send(p.id, { t: "shopResult", ok: false, text: `Acércate a ${npc.name}.` }); return undefined; }
+    return shop;
+  }
+  private shopBuy(p: Ent, npcId: string, id: string) {
+    const shop = this.shopCheck(p, npcId), e = shop?.sells.find(s => s.id === id);
+    if (!shop || !e) return;
+    const fail = (text: string) => this.send(p.id, { t: "shopResult", ok: false, text });
+    if (e.minJob && (p.job !== "fisher" || p.jobLevel < e.minJob)) return fail(`Hace falta ser pescador de nivel ${e.minJob}.`);
+    if (e.boat && p.mounts.includes(e.boat)) return fail(`Ya tienes ${MOUNTS[e.boat].name.toLowerCase()}.`);
+    if (e.item && (p.inv[e.item] ?? 0) > 0) return fail(`Ya tienes ${ITEMS[e.item]?.name.toLowerCase() ?? e.item}.`);
+    if (p.coins < e.price) return fail(`No te llega: cuesta ${e.price} besantes.`);
+    p.coins -= e.price;
+    if (e.boat) { p.mounts.push(e.boat); this.note(p, `¡${MOUNTS[e.boat].name} es tuyo! Métete en el agua (o ponte al borde de un muelle) y pulsa R para subir.`); }
+    if (e.item) { this.addItem(p, e.item, 1); this.events.push({ e: "loot", to: p.id, item: e.item, qty: 1 }); }
+    this.send(p.id, { t: "shopResult", ok: true, text: `Comprado por ${e.price} besantes.` });
+    this.sendInv(p); this.save(p);
+  }
+  private shopSell(p: Ent, npcId: string, item: string, qty: number) {
+    const shop = this.shopCheck(p, npcId);
+    if (!shop) return;
+    const unit = fishPrice(item, shop), have = p.inv[item] ?? 0, n = Math.floor(qty);
+    if (!unit || !Number.isFinite(n) || n < 1 || n > have) { this.send(p.id, { t: "shopResult", ok: false, text: "Eso no te lo compro." }); return; }
+    if (n === have) delete p.inv[item]; else p.inv[item] = have - n;
+    p.coins += unit * n;
+    this.send(p.id, { t: "shopResult", ok: true, text: `Vendido: ${n} × ${ITEMS[item]?.name ?? item} por ${unit * n} besantes.` });
+    this.sendInv(p); this.save(p);
+  }
+
   // ---- Combate ----
   /** A quién puede dañar `p` ahora mismo (fuera de la ciudad, en el suelo, vivo). */
   private hostile(p: Ent, t: Ent | undefined): t is Ent {
-    return !!t && t !== p && !t.dead && !t.fly && t.y <= 2.5 && (t.kind !== "player" || t.persistent) && !inSafeZone(t.x, t.z);
+    return !!t && t !== p && !t.dead && !t.fly && !t.boat && t.y <= 2.5 && (t.kind !== "player" || t.persistent) && !inSafeZone(t.x, t.z);
   }
   /** Ejecuta una habilidad. Devuelve el id del objetivo, null si no tiene, o false si no se pudo lanzar. */
   private cast(p: Ent, sk: SkillDef): number | null | false {
@@ -616,18 +790,19 @@ export class Zone {
       return null;
     }
     if (inSafeZone(p.x, p.z)) return false; // ciudad: sin combate
+    const el = elementOf(sk);
     if (sk.kind === "aoe") {
-      for (const t of [...this.ents.values()]) if (this.hostile(p, t) && dist(p.x, p.z, t.x, t.z) <= (sk.radius ?? 0)) this.damage(p, t, sk.mult, sk.stun, true);
+      for (const t of [...this.ents.values()]) if (this.hostile(p, t) && dist(p.x, p.z, t.x, t.z) <= (sk.radius ?? 0)) this.damage(p, t, sk.mult, sk.stun, true, false, { el });
       heal();
       return null;
     }
     // strike / charge: el seleccionado, si no el que atacas y, si no, la criatura más cercana a tu alcance
     const range = sk.range ?? PLAYER.range;
-    const inReach = (o: Ent | undefined): o is Ent => this.hostile(p, o) && dist(p.x, p.z, o.x, o.z) <= range;
+    const inReach = (o: Ent | undefined): o is Ent => this.hostile(p, o) && dist(p.x, p.z, o.x, o.z) <= range + 0.5; // misma tolerancia que el cliente (el objetivo se mueve)
     let t = p.sel !== null ? this.ents.get(p.sel) : undefined;
     if (!inReach(t)) t = p.target !== null ? this.ents.get(p.target) : undefined;
     if (!inReach(t)) {
-      t = undefined; let bd = range;
+      t = undefined; let bd = range + 0.5;
       for (const o of this.ents.values()) { const d = dist(p.x, p.z, o.x, o.z); if (o.kind !== "player" && this.hostile(p, o) && d <= bd) { bd = d; t = o; } }
     }
     if (!t) return false;
@@ -638,33 +813,47 @@ export class Zone {
     }
     p.ry = Math.atan2(t.x - p.x, t.z - p.z);
     p.target = t.id; p.sel = t.id;
-    const id = t.id;
-    this.damage(p, t, sk.mult, sk.stun, true);
+    const id = t.id, first = { id, x: t.x, z: t.z };
+    this.damage(p, t, sk.mult, sk.stun, true, false, { el });
+    if (el === "lightning") { // el rayo salta a los enemigos cercanos (criaturas y jefe, nunca jugadores) con menos daño
+      const cands = [...this.ents.values()].filter(o => o.kind !== "player" && this.hostile(p, o));
+      this.lastChain = chainTargets(first, cands);
+      for (const cid of this.lastChain) { const o = this.ents.get(cid); if (o && this.hostile(p, o)) this.damage(p, o, (sk.mult ?? 1) * CHAIN.frac, 0, true, false, { el, chain: true }); }
+    }
     heal();
     return id;
   }
+  /** Saltos de la última cadena de rayo lanzada (los recoge el evento `cast`). */
+  private lastChain: number[] = [];
 
-  private damage(from: Ent, to: Ent, mult = 1, stun = 0, skill = false) {
+  /** `o.el`: elemento de la habilidad (efectos extra) · `o.dot`: tic de quemadura de ese daño fijo · `o.chain`: salto de un rayo. */
+  private damage(from: Ent, to: Ent, mult = 1, stun = 0, skill = false, combo = false, o: { el?: ElementId; dot?: number; chain?: boolean } = {}) {
     if (inSafeZone(from.x, from.z) || inSafeZone(to.x, to.z)) { from.target = null; return; }
     if (from.fly || to.fly || to.y > 2.5) { from.target = null; return; } // fuera del alcance: en el aire
+    if (o.dot === undefined && to.iframe > 0) { this.events.push({ e: "evade", id: to.id, from: from.id }); return; } // rodando: el golpe no llega
+    if (to.kind === "mob" && from.kind === "player") this.callHelp(to, from);
     const pa = from.kind === "player" ? passiveOf(from.look) : undefined, pd = to.kind === "player" ? passiveOf(to.look) : undefined;
     if (to.kind !== "player" && to.target === null) to.target = from.id; // el golpeado responde
-    if (to.kind === "boss" && from.kind === "player") this.dragonDmg.set(from.name, (this.dragonDmg.get(from.name) ?? 0) + Math.min(to.hp, Math.max(1, from.dmg * mult)));
+    if (to.kind === "boss" && from.kind === "player") this.dragonDmg.set(from.name, (this.dragonDmg.get(from.name) ?? 0) + Math.min(to.hp, Math.max(1, o.dot ?? from.dmg * mult)));
     to.lastHit = this.tick; if (to.pose) this.standUp(to); // un golpe interrumpe el descanso
-    if (pd?.block && Math.random() < pd.block) { this.events.push({ e: "hit", from: from.id, to: to.id, dmg: 0, sk: skill || undefined, block: true }); return; }
-    const crit = !!pa?.crit && Math.random() < pa.crit;
+    const el = o.el && o.el !== "physical" ? o.el : undefined, dot = o.dot !== undefined;
+    if (!dot && pd?.block && Math.random() < pd.block) { this.events.push({ e: "hit", from: from.id, to: to.id, dmg: 0, sk: skill || undefined, block: true, el }); return; }
+    const crit = !dot && !!pa?.crit && Math.random() < pa.crit;
     const rage = pa?.rage ? 1 + pa.rage * (1 - from.hp / from.maxHp) : 1;
-    let dmg = Math.max(1, Math.round(from.dmg * mult * rage * (crit ? pa!.critMult ?? 2 : 1) * (from.buff ? BUFFS[from.buff].dealt : 1)) - to.defense);
-    if (to.buff) dmg = Math.max(1, Math.round(dmg * BUFFS[to.buff].taken));
-    if (pd?.taken) dmg = Math.max(1, Math.round(dmg * pd.taken));
-    if (to.kind === "mob" && stun > 0) to.stun = Math.max(to.stun, stun);
+    const arcane = el === "arcane" && (to.burn !== null || to.slow > 0 || to.stun > 0) ? ARCANE_BONUS : 1; // arcano: más daño a quien ya sufre un estado
+    let dmg = dot ? o.dot! : Math.max(1, Math.round(from.dmg * mult * rage * arcane * (crit ? pa!.critMult ?? 2 : 1) * (from.buff ? BUFFS[from.buff].dealt : 1)) - to.defense);
+    if (!dot && to.buff) dmg = Math.max(1, Math.round(dmg * BUFFS[to.buff].taken));
+    if (!dot && pd?.taken) dmg = Math.max(1, Math.round(dmg * pd.taken));
+    if (to.kind === "mob" && stun > 0) { to.stun = Math.max(to.stun, stun); this.cancelTele(to); } // aturdir corta su ataque anunciado
+    if (!dot && el === "fire") to.burn = { from: from.id, dmg: burnTickDmg(dmg), left: BURN.ticks, t: BURN.every }; // quema: no se acumula, se renueva
+    if (!dot && el === "frost" && to.kind === "mob") to.slow = SLOW.dur; // si además congela, el tiempo de ralentización espera a que se descongele
     to.hp = Math.max(0, to.hp - dmg);
-    this.events.push({ e: "hit", from: from.id, to: to.id, dmg, sk: skill || undefined, crit: crit || undefined });
+    this.events.push({ e: "hit", from: from.id, to: to.id, dmg, sk: skill || undefined, crit: crit || undefined, combo: combo || undefined, el, dot: dot || undefined, chain: o.chain || undefined });
     if (pa?.lifesteal) this.healBy(from, dmg * pa.lifesteal);
     if (to.hp > 0) return;
     if (pa?.killHeal) this.healBy(from, from.maxHp * pa.killHeal);
     to.dead = true; this.standUp(to);
-    to.target = null;
+    to.target = null; to.tele = null; to.dash = null; to.dodge = null; to.burn = null; to.slow = 0;
     to.respawnAt = this.tick + Math.round((to.kind === "player" ? PLAYER.respawnSec : mobOf(to.mob).respawnSec) / DT);
     this.events.push({ e: "death", id: to.id, killer: from.id });
     if (to.kind === "mob" && from.kind === "player") this.reward(from, to.mob ?? "wolf");
@@ -675,6 +864,123 @@ export class Zone {
   private healBy(e: Ent, amount: number) {
     const n = Math.min(e.maxHp - e.hp, Math.round(amount));
     if (n > 0 && !e.dead) { e.hp += n; this.events.push({ e: "heal", id: e.id, amount: n }); }
+  }
+
+  // ---- Combate: combo, ataques anunciados e IA de las criaturas (docs/adr-002-combate.md) ----
+  /** Rejilla de criaturas vivas (celdas de HELP_R m) y quién persigue a quién: se rehacen al empezar cada tick (O(n)). */
+  private mobGrid = new Map<number, Ent[]>();
+  private attackers = new Map<number, Ent[]>();
+  private indexMobs() {
+    this.mobGrid.clear(); this.attackers.clear();
+    for (const e of this.ents.values()) {
+      if (e.kind !== "mob" || e.dead) continue;
+      const k = cellOf(e.x, e.z); let c = this.mobGrid.get(k); if (!c) this.mobGrid.set(k, c = []); c.push(e);
+      if (e.target !== null) { let g = this.attackers.get(e.target); if (!g) this.attackers.set(e.target, g = []); g.push(e); }
+    }
+  }
+  /** Al ser atacada, las de su tipo a menos de HELP_R m que estén libres se unen (manadas de lobos, grupos de bandidos). */
+  private callHelp(m: Ent, p: Ent) {
+    const cx = Math.floor(m.x / HELP_R), cz = Math.floor(m.z / HELP_R);
+    for (let ix = cx - 1; ix <= cx + 1; ix++) for (let iz = cz - 1; iz <= cz + 1; iz++) {
+      for (const o of this.mobGrid.get(cellKey(ix, iz)) ?? []) {
+        if (o === m || o.mob !== m.mob || o.dead || o.target !== null || o.fleeT > 0 || !this.ents.has(o.id)) continue;
+        if (dist(o.x, o.z, m.x, m.z) <= HELP_R) o.target = p.id;
+      }
+    }
+  }
+  /** Golpe normal de un jugador: el 3.er golpe seguido al mismo objetivo (sin moverse más de COMBO.moveTol s entre medias) es un combo. */
+  private autoHit(p: Ent, t: Ent) {
+    const c = p.combo;
+    if (c.tgt !== t.id || c.moveT > COMBO.moveTol || this.tick - c.last > COMBO.gap / DT) c.n = 0;
+    c.tgt = t.id; c.n++; c.moveT = 0; c.last = this.tick;
+    const combo = c.n >= COMBO.hits;
+    if (combo) c.n = 0;
+    this.damage(p, t, combo ? COMBO.mult : 1, 0, false, combo);
+    if (combo && !t.dead && t.kind === "mob") { // empujón
+      const d = dist(p.x, p.z, t.x, t.z) || 1;
+      [t.x, t.z] = resolveCollisions(t.x + ((t.x - p.x) / d) * COMBO.push, t.z + ((t.z - p.z) / d) * COMBO.push, mobOf(t.mob).radius);
+      t.tx = t.x; t.tz = t.z;
+    }
+  }
+  /** Anula un ataque anunciado a medias (aturdida o muerta): ms 0 avisa al cliente para borrar la zona. */
+  private cancelTele(m: Ent) {
+    if (!m.tele) return;
+    this.events.push({ e: "telegraph", id: m.id, shape: m.tele.shape, x: m.tele.x, z: m.tele.z, ry: m.tele.ry, r: m.tele.r, ms: 0 });
+    m.tele = null;
+  }
+  private startTele(m: Ent, md: MobDef, t: Ent) {
+    const sp = md.special, ry = Math.atan2(t.x - m.x, t.z - m.z);
+    const z: TeleZone = sp.at === "target" ? { shape: "circle", x: t.x, z: t.z, ry, r: sp.r }
+      : sp.shape === "circle" ? { shape: "circle", x: m.x, z: m.z, ry, r: sp.r }
+      : sp.shape === "line" ? { shape: "line", x: m.x, z: m.z, ry, r: sp.r, len: sp.len } : { shape: "cone", x: m.x, z: m.z, ry, r: sp.r, a: sp.a };
+    const r2 = (v: number) => Math.round(v * 100) / 100;
+    m.tele = { ...z, left: sp.wind }; m.ry = ry; m.spCd = sp.cd; m.tx = m.x; m.tz = m.z;
+    this.events.push({ e: "telegraph", id: m.id, shape: z.shape, x: r2(z.x), z: r2(z.z), ry: r2(z.ry), r: z.r, len: z.len, a: z.a, ms: Math.round(sp.wind * 1000) });
+  }
+  /** Fin de la preparación: golpe fuerte a quien siga dentro (esquivando o fuera, se libra) y, si es un salto, lo da. */
+  private resolveTele(m: Ent, md: MobDef) {
+    const z = m.tele!; m.tele = null;
+    for (const p of [...this.ents.values()]) if (p.kind === "player" && !p.swim && this.hostile(m, p) && inTeleZone(z, p.x, p.z, 0.4)) this.damage(m, p, md.special.mult, 0, true);
+    if (md.special.dash) m.dash = { dx: Math.sin(z.ry), dz: Math.cos(z.ry), left: z.len ?? 0 };
+    m.cooldownLeft = Math.max(m.cooldownLeft, 0.6);
+  }
+  /** IA de una criatura (objetivo ya elegido): salto en curso, preparación, huida, ataque anunciado, golpe y colocación. */
+  private stepMob(e: Ent, md: MobDef) {
+    if (e.dash) { // salto o embestida: rápido y sin atravesar obstáculos
+      let s = Math.min(e.dash.left, DASH_SPEED * DT); e.dash.left -= s;
+      while (s > 1e-6) { const k = Math.min(0.4, s); s -= k; const wx = e.x + e.dash.dx * k, wz = e.z + e.dash.dz * k, [nx, nz] = resolveCollisions(wx, wz, md.radius); e.x = nx; e.z = nz; if (Math.hypot(nx - wx, nz - wz) > 0.05) { e.dash.left = 0; break; } }
+      if (e.dash.left <= 1e-3) e.dash = null;
+      e.tx = e.x; e.tz = e.z; return;
+    }
+    e.spCd = Math.max(0, e.spCd - DT);
+    if (e.tele) { if ((e.tele.left -= DT) <= 0) this.resolveTele(e, md); e.tx = e.x; e.tz = e.z; return; }
+    if (md.flee && !e.fled && e.target !== null && e.hp < e.maxHp * md.flee) { e.fled = true; e.fleeT = FLEE_SEC; } // pocas fuerzas: huye
+    if (e.fleeT > 0) { // hacia su punto de aparición, algo más rápida (no se cura); luego puede volver
+      e.fleeT -= DT; e.target = null; e.tx = e.spawnX; e.tz = e.spawnZ;
+      this.moveMob(e, md.speed * 1.15); return;
+    }
+    const t = e.target !== null ? this.ents.get(e.target) : undefined;
+    if (!t || t.dead) { this.moveMob(e, md.speed); return; }
+    const d = dist(e.x, e.z, t.x, t.z);
+    if (e.spCd <= 0 && d <= md.special.trigger && !t.swim) { this.startTele(e, md, t); return; }
+    if (d <= md.range && e.cooldownLeft === 0) { this.damage(e, t); e.cooldownLeft = md.cooldown; }
+    if (!this.ents.has(t.id) || t.dead) return;
+    // sitio alrededor del objetivo: las que van a por el mismo se reparten en círculo (en ángulo) en vez de amontonarse
+    let a = Math.atan2(e.x - t.x, e.z - t.z);
+    const grp = this.attackers.get(t.id);
+    if (grp && grp.length > 1) {
+      const sep = Math.min(1.4, (Math.PI * 2) / grp.length);
+      let push = 0;
+      for (const o of grp) {
+        if (o === e) continue;
+        const df = Math.atan2(Math.sin(a - Math.atan2(o.x - t.x, o.z - t.z)), Math.cos(a - Math.atan2(o.x - t.x, o.z - t.z)));
+        if (Math.abs(df) < sep) push += (sep - Math.abs(df)) * (Math.abs(df) > 1e-3 ? Math.sign(df) : e.id < o.id ? 1 : -1);
+      }
+      a += Math.max(-0.5, Math.min(0.5, push * 0.5));
+    }
+    const near = d <= md.range + 0.5;
+    if (near) { // entre golpe y golpe no se quedan quietas: un paso a un lado
+      if ((e.strafeT -= DT) <= 0) { e.strafeT = 1 + Math.random() * 1.5; e.strafe = Math.random() < 0.25 ? 0 : Math.random() < 0.5 ? -1 : 1; }
+      if (e.cooldownLeft > 0.35) a += e.strafe * 0.35;
+    }
+    const want = md.kite ? Math.max(md.kite.min + 0.3, Math.min(md.kite.max, d)) : Math.max(md.range * 0.7, md.radius + 0.6);
+    e.tx = t.x + Math.sin(a) * want; e.tz = t.z + Math.cos(a) * want;
+    this.moveMob(e, near && !(md.kite && d < md.kite.min) ? md.speed * 0.6 : md.speed);
+    if (d <= md.range + 2) e.ry = Math.atan2(t.x - e.x, t.z - e.z); // de cerca, siempre de cara
+  }
+  /** Tic de quemadura: daño fijo de quien la causó (si ya no está, se apaga). */
+  private burnTick(e: Ent) {
+    const b = e.burn!, src = this.ents.get(b.from);
+    b.left--; b.t += BURN.every;
+    if (b.left <= 0) e.burn = null;
+    if (src) this.damage(src, e, 1, 0, true, false, { el: "fire", dot: b.dmg });
+    else e.burn = null;
+  }
+  /** Hacia (tx, tz) a esa velocidad (ralentizada por la escarcha), mirando hacia donde va (stepMob la gira hacia el objetivo de cerca). */
+  private moveMob(e: Ent, speed: number) {
+    const ox = e.x, oz = e.z;
+    stepMover(e, e.slow > 0 ? speed * SLOW.mult : speed, DT);
+    if (Math.hypot(e.x - ox, e.z - oz) > 1e-4) e.ry = Math.atan2(e.x - ox, e.z - oz);
   }
 
   private reward(p: Ent, id: MobId) {
@@ -703,7 +1009,7 @@ export class Zone {
     const taken = this.seated.get(s.id);
     if (TOWNSFOLK_SEATS.has(s.id) || (taken !== undefined && taken !== p.id)) { this.note(p, "Ese sitio está ocupado."); return; }
     this.standUp(p);
-    p.gather = null; p.target = null; p.ix = p.iz = 0;
+    p.gather = null; p.target = null; p.ix = p.iz = 0; p.mx = p.mz = p.mk = 0;
     p.x = p.tx = s.x; p.z = p.tz = s.z; p.ry = p.poseRy = s.ry;
     p.pose = "chair"; p.seat = s.id; this.seated.set(s.id, p.id);
   }
@@ -727,7 +1033,7 @@ export class Zone {
     if (em.pose) {
       if (p.fly || p.swim || p.gather) return;
       this.standUp(p);
-      p.target = null; p.ix = p.iz = 0; p.tx = p.x; p.tz = p.z; p.poseRy = p.ry; p.pose = em.pose;
+      p.target = null; p.ix = p.iz = 0; p.mx = p.mz = p.mk = 0; p.tx = p.x; p.tz = p.z; p.poseRy = p.ry; p.pose = em.pose;
     }
     this.events.push({ e: "emote", id: p.id, anim: em.anim, text: em.text });
   }
@@ -751,7 +1057,7 @@ export class Zone {
   /** El gremio entrega la herramienta del oficio si no la tiene. */
   private giveTool(p: Ent, tell: boolean) {
     const kind = gatherOfJob(p.job), tool = kind && GATHER_TOOL[kind];
-    if (!tool || (p.inv[tool] ?? 0) > 0) return;
+    if (!kind || !tool || hasTool(kind, p.inv)) return;
     this.addItem(p, tool, 1);
     this.events.push({ e: "loot", to: p.id, item: tool, qty: 1 });
     if (tell) this.note(p, `El maestro del gremio te entrega tu herramienta: ${ITEMS[tool]?.name ?? tool}. Sin ella no podrás trabajar.`);
@@ -759,9 +1065,10 @@ export class Zone {
   private startGather(p: Ent, nodeId?: number, corpseId?: number) {
     if (!p.persistent || p.dead || p.fly || p.swim || p.stun > 0 || p.gather) return;
     const kind = gatherOfJob(p.job);
+    if (p.boat && kind !== "fish") { this.note(p, "Desde la barca solo se puede pescar."); return; }
     if (!kind) { this.note(p, "Necesitas un oficio. Habla con el maestro del gremio."); return; }
     const def = GATHER[kind], tool = GATHER_TOOL[kind];
-    if ((p.inv[tool] ?? 0) <= 0) { this.note(p, `Necesitas la herramienta de tu oficio (${ITEMS[tool]?.name ?? tool}): habla con el maestro del gremio.`); return; }
+    if (!hasTool(kind, p.inv)) { this.note(p, `Necesitas la herramienta de tu oficio (${ITEMS[tool]?.name ?? tool}): habla con el maestro del gremio.`); return; }
     let x: number, z: number;
     if (kind === "skin") {
       const c = corpseId !== undefined ? this.ents.get(Number(corpseId)) : undefined;
@@ -774,12 +1081,55 @@ export class Zone {
       if (!n) return;
       if (n.kind !== kind) { this.note(p, `Eso no es para tu oficio: necesitas ser ${n.kind === "fish" ? "pescador" : n.kind === "ore" ? "minero" : "recolector"}.`); return; }
       if (this.nodeUp[n.id]! > this.tick) { this.note(p, def.empty); return; }
+      if (n.sea === 2 && RODS[bestRod(p.inv) ?? ""]!.tier < DEEP_ROD_TIER) { this.note(p, "Un banco de altura: con esta caña no hay nada que hacer. Tobías, en Puerto Escama, vende cañas de altura."); return; }
       x = n.x; z = n.z;
     }
     if (dist(p.x, p.z, x, z) > def.range + 0.6) return;
-    p.target = null; p.ix = p.iz = 0;
+    p.target = null; p.ix = p.iz = 0; p.mx = p.mz = p.mk = 0;
     p.ry = Math.atan2(x - p.x, z - p.z);
-    p.gather = { kind, node: kind === "skin" ? undefined : Number(nodeId), corpse: kind === "skin" ? Number(corpseId) : undefined, left: gatherTime(kind, p.jobLevel), x: p.x, z: p.z };
+    p.gather = {
+      kind, node: kind === "skin" ? undefined : Number(nodeId), corpse: kind === "skin" ? Number(corpseId) : undefined, left: gatherTime(kind, p.jobLevel), x: p.x, z: p.z,
+      start: this.tick, bite: kind === "fish" ? this.tick + Math.round(fishBiteDelay(p.jobLevel, Math.random, this.rod(p).bite) / DT) : 0, bit: false, n: -1,
+    };
+  }
+  /** Ventana para tirar tras la picada, en ticks: la de las reglas más el ida y vuelta del jugador y un tick de margen. */
+  private hookTicks(p: Ent) { return Math.round((FISHING.window + this.rod(p).window + p.rtt) / DT) + 1; }
+  /** La mejor caña que lleva (sus ventajas). */
+  private rod(p: Ent) { return RODS[bestRod(p.inv) ?? "fishing_rod"]!; }
+  /** El pez se escapa: recoge el sedal y vuelve a lanzar (nueva picada al cabo de reel + lanzamiento + espera). */
+  private fishMiss(p: Ent, early: boolean) {
+    const g = p.gather!;
+    g.bit = false; g.bite = this.tick + Math.round((FISHING.reel + fishBiteDelay(p.jobLevel, Math.random, this.rod(p).bite)) / DT);
+    g.start = this.tick + Math.round(FISHING.reel / DT); // mientras recoge y vuelve a lanzar, tirar no cuenta
+    this.events.push({ e: "fishMiss", id: p.id, early: early || undefined });
+    this.note(p, early ? "Has tirado antes de que picara: el pez se ha asustado. Vuelves a lanzar." : "¡Se ha escapado! Vuelves a lanzar.");
+  }
+  /**
+   * E o clic durante la faena. Pesca: tras la picada y a tiempo, captura (con mejor rareza); antes de la picada, el pez
+   * se asusta. Hierbas y mineral: un golpe a ritmo (zona dorada) acorta la faena. El servidor decide con sus tiempos:
+   * el cliente solo dice que ha pulsado.
+   */
+  private hook(p: Ent) {
+    const g = p.gather;
+    if (!p.persistent || p.dead || !g) return;
+    if (g.kind === "fish") {
+      if (!g.bit) {
+        if (this.tick - g.start < Math.round(FISHING.cast / DT)) return; // aún lanzando: no cuenta (ni asusta)
+        this.fishMiss(p, true); return;
+      }
+      if (this.tick - g.bite > this.hookTicks(p)) return; // tarde: stepGather ya lo da por escapado
+      this.finishGather(p, FISHING.rarityBonus + this.rod(p).rarity);
+      return;
+    }
+    if (!hasRhythm(g.kind)) return;
+    // lo que veía el jugador al pulsar: su faena empezó medio rtt después y la pulsación tarda otro medio en llegar
+    const sec = (this.tick - g.start) * DT - p.rtt, { n, ph } = rhythmAt(sec);
+    if (n <= g.n) return; // un intento por golpe
+    g.n = n;
+    const tol = RHYTHM.tol / RHYTHM.period;
+    if (ph < RHYTHM.zone0 - tol || ph > RHYTHM.zone1 + tol) return;
+    g.left -= RHYTHM.bonus;
+    this.events.push({ e: "perfect", id: p.id });
   }
   /** Avanza la faena; se interrumpe si el jugador se mueve, ataca, monta o el recurso desaparece. */
   private stepGather(p: Ent) {
@@ -788,10 +1138,21 @@ export class Zone {
     const corpse = g.corpse !== undefined ? this.ents.get(g.corpse) : undefined;
     const gone = g.kind === "skin" ? !corpse || !corpse.dead || corpse.skinned : this.nodeUp[g.node!]! > this.tick;
     if (p.dead || p.fly || p.swim || p.stun > 0 || p.target !== null || moved || gone) { p.gather = null; return; }
+    if (g.kind === "fish") { // la pesca no acaba sola: hay que tirar al picar
+      if (!g.bit && this.tick >= g.bite) { g.bit = true; g.bite = this.tick; this.events.push({ e: "bite", id: p.id }); }
+      else if (g.bit && this.tick - g.bite > this.hookTicks(p)) this.fishMiss(p, false);
+      return;
+    }
     if ((g.left -= DT) > 0) return;
+    this.finishGather(p, 0);
+  }
+  /** Fin de la faena: botín (con su rareza), misiones, punto agotado y experiencia de oficio. */
+  private finishGather(p: Ent, rarityBonus: number) {
+    const g = p.gather!;
+    const corpse = g.corpse !== undefined ? this.ents.get(g.corpse) : undefined;
     p.gather = null;
     const rich = g.kind === "skin" ? 0 : this.nodeRich[g.node!] ?? 0;
-    const loot = rollGather(g.kind, p.jobLevel, Math.random, rich);
+    const loot = rollGather(g.kind, p.jobLevel, Math.random, rich, rarityBonus, g.node !== undefined ? GATHER_NODES[g.node]?.sea : undefined);
     let rare = false, best = 0;
     if (this.eventOn("gather2")) for (const l of loot) l.qty *= 2; // evento: doble recolección
     for (const l of loot) {
@@ -832,33 +1193,47 @@ export class Zone {
   }
 
   // ---- Misiones ----
-  private talkToNpc(p: Ent, npcId: string) {
-    const q = questOf(p.quest);
-    if (!q || q.giver !== npcId) return; // NPC sin misión activa: solo diálogo
-    // "pray" solo se completa rezando ante la estatua (progressPray); hablar con la sacerdotisa no basta
-    if (q.type === "pray") return;
-    this.advanceQuest(p); // talk: completa; kill/collect: entrega si el conteo está cumplido
+  // Activas: la principal (p.quest / p.questCount) y las secundarias (p.sides). Las que tienen un requisito sin cumplir
+  // (nivel, oficio) no avanzan. Al completar una con `next`, la siguiente se acepta sola (cadenas).
+  private questPlayer(p: Ent) { return { level: p.level, job: p.job, completed: p.completedQuests }; }
+  /** Misiones activas que pueden avanzar, con su progreso (`set` lo cambia). */
+  private activeQuests(p: Ent) {
+    const out: { q: QuestDef; n: number; set: (n: number) => void }[] = [];
+    const qp = this.questPlayer(p);
+    const main = questOf(p.quest);
+    if (main && !questLock(main, qp)) out.push({ q: main, n: p.questCount, set: n => { p.questCount = n; } });
+    for (const s of p.sides) { const q = questOf(s.id); if (q && !questLock(q, qp)) out.push({ q, n: s.n, set: n => { s.n = n; } }); }
+    return out;
   }
+  private talkToNpc(p: Ent, npcId: string) {
+    let done = false;
+    for (const a of this.activeQuests(p)) {
+      if (a.q.id === "guild") continue; // se completa al elegir oficio (mensaje "job")
+      if ((a.q.type === "talk" && a.q.target === npcId) || (questDone(a.q, a.n) && turnInOf(a.q) === npcId)) { this.completeQuest(p, a.q); done = true; }
+    }
+    if (!done) return;
+  }
+  /** Solo para la primera misión (elegir oficio en el gremio). */
   private advanceQuest(p: Ent) {
     const q = questOf(p.quest);
-    if (!q) return;
-    if (q.type === "kill" || q.type === "collect") {
-      // Para collect/kill, hablar con el giver entrega la misión si se cumple el conteo
-      if (p.questCount < q.count) return;
-    }
-    this.completeQuest(p, q);
+    if (q?.id === "guild") this.completeQuest(p, q);
   }
   private progressCollect(p: Ent, item: string, qty: number) {
-    const q = questOf(p.quest);
-    if (!q || q.type !== "collect" || q.target !== baseItem(item)) return; // vale cualquier rareza
-    p.questCount = Math.min(q.count, p.questCount + qty);
-    this.sendInv(p); this.save(p);
+    let changed = false;
+    for (const a of this.activeQuests(p)) if (a.q.type === "collect" && a.q.target === baseItem(item) && a.n < a.q.count) { a.set(Math.min(a.q.count, a.n + qty)); changed = true; } // vale cualquier rareza
+    if (changed) { this.sendInv(p); this.save(p); }
   }
   private progressKill(p: Ent, kind: string) {
-    const q = questOf(p.quest);
-    if (!q || q.type !== "kill" || q.target !== kind) return;
-    p.questCount = Math.min(q.count, p.questCount + 1);
-    this.sendInv(p); this.save(p);
+    let changed = false;
+    for (const a of this.activeQuests(p)) if (a.q.type === "kill" && a.q.target === kind && a.n < a.q.count) { a.set(a.n + 1); changed = true; }
+    if (changed) { this.sendInv(p); this.save(p); }
+  }
+  /** Misiones de "ve a": se completan al llegar (se mira cada medio segundo). */
+  private progressVisit(p: Ent) {
+    for (const a of this.activeQuests(p)) {
+      const pl = a.q.type === "visit" ? a.q.place : undefined;
+      if (pl && dist(p.x, p.z, pl.x, pl.z) <= pl.r) { this.note(p, `Has llegado a ${pl.name}.`); this.completeQuest(p, a.q); }
+    }
   }
   public progressPray(p: Ent) {
     // la bendición transforma el aspecto de magos y caballeros
@@ -873,26 +1248,29 @@ export class Zone {
       }
     }
     this.events.push(transformed ? { e: "bless", id: p.id, transformed: true } : { e: "bless", id: p.id });
-    const q = questOf(p.quest);
-    if (q && q.type === "pray") this.completeQuest(p, q);
+    const pray = this.activeQuests(p).find(a => a.q.type === "pray");
+    if (pray) this.completeQuest(p, pray.q);
     else if (transformed) { this.sendInv(p); this.save(p); }
   }
-  private completeQuest(p: Ent, q: ReturnType<typeof questOf>) {
+  private completeQuest(p: Ent, q: QuestDef | undefined) {
     if (!q) return;
-    // entregar recompensas
+    const isMain = p.quest === q.id, side = p.sides.find(s => s.id === q.id);
+    if (!isMain && !side) return;
     if (q.reward.xp) this.gainXp(p, q.reward.xp);
+    if (q.reward.coins) p.coins += q.reward.coins;
     if (q.reward.items) for (const it of q.reward.items) { this.addItem(p, it.item, it.qty); this.events.push({ e: "loot", to: p.id, item: it.item, qty: it.qty }); }
-    if (q.reward.job && !p.job) { /* la elección de job la maneja el cliente con t: "job" */ }
-    p.completedQuests.push(q.id);
-    p.quest = q.next;
-    p.questCount = 0;
+    if (!p.completedQuests.includes(q.id)) p.completedQuests.push(q.id);
+    const next = questOf(q.next);
+    if (isMain) { p.quest = next?.kind === "main" ? next.id : undefined; p.questCount = 0; }
+    else p.sides = p.sides.filter(s => s.id !== q.id);
+    if (next && next.kind === "side" && !p.completedQuests.includes(next.id) && !p.sides.some(s => s.id === next.id)) p.sides.push({ id: next.id, n: 0 }); // la cadena sigue sola
     this.sendInv(p); this.save(p);
   }
 
   private nearestPlayer(m: Ent, maxD: number): Ent | null {
     let best: Ent | null = null, bd = maxD;
     for (const e of this.ents.values()) {
-      if (e.kind !== "player" || !e.persistent || e.dead || e.fly || e.swim || e.y > 2.5 || inSafeZone(e.x, e.z)) continue;
+      if (e.kind !== "player" || !e.persistent || e.dead || e.fly || e.swim || e.boat || e.y > 2.5 || inSafeZone(e.x, e.z)) continue;
       const d = dist(m.x, m.z, e.x, e.z);
       if (d < bd) { bd = d; best = e; }
     }
@@ -901,8 +1279,10 @@ export class Zone {
 
   step() {
     this.tick++;
+    this.stepAt = performance.now();
     if (this.tick % 20 === 0) for (const [id, until] of this.worldEvents) if (until <= Date.now()) this.setEvent(id, 0); // eventos que terminan
     if (this.tick % SAVE_EVERY_TICKS === 0) for (const e of this.ents.values()) this.save(e);
+    if (this.tick % 10 === 0) for (const e of this.ents.values()) if (e.kind === "player" && e.persistent && !e.dead) this.progressVisit(e);
     if (Date.now() - this.boardAt >= 1000 && this.market.takeBoardDirty()) {
       this.boardAt = Date.now();
       const au = npcOf("auctioneer")!, board = this.market.board();
@@ -910,17 +1290,37 @@ export class Zone {
     }
 
     if (this.dragonGoneAt && this.tick >= this.dragonGoneAt) { this.removeDragon(); this.setEvent("dragon", 0); }
+    this.indexMobs();
+    const ships0 = this.ships ?? shipPoses((this.tick - 1) * TICK_MS), ships1 = shipPoses(this.tick * TICK_MS);
+    this.ships = ships1;
     for (const e of this.ents.values()) {
+      // entrada de este tick: la anterior hasta su cambio y la actual el resto (sin subTick, mk = 0: la actual entera)
+      let mvx = e.ix, mvz = e.iz;
+      if (e.mk) { mvx = e.mx + e.ix * (1 - e.mk); mvz = e.mz + e.iz * (1 - e.mk); e.mx = e.mz = e.mk = 0; }
       if (e.dead) {
         if (e.kind === "boss") continue; // el cadáver del dragón se queda hasta que se retira (abajo)
         if (this.tick >= e.respawnAt) {
-          e.dead = false; e.hp = e.maxHp; e.target = null; e.fly = false; e.swim = false; e.y = 0; e.stun = 0; e.buff = null; e.skinned = false; e.gather = null;
-          e.x = e.tx = e.kind === "player" ? SPAWN_POINT.x : e.spawnX;
-          e.z = e.tz = e.kind === "player" ? SPAWN_POINT.z : e.spawnZ;
+          e.dead = false; e.hp = e.maxHp; e.target = null; e.fly = false; e.swim = false; e.boat = null; e.y = 0; e.stun = 0; e.buff = null; e.skinned = false; e.gather = null;
+          e.tele = null; e.dash = null; e.fleeT = 0; e.fled = false; e.dodge = null; e.iframe = 0; e.combo.n = 0; e.burn = null; e.slow = 0;
+          if (e.kind === "mob") e.spCd = mobOf(e.mob).special.cd * (0.3 + Math.random() * 0.7);
+          // jugadores: en Valdoria; en Forjahonda si cayeron en las tierras del este (o bajo tierra); en Puerto Escama si fue en Aldamar
+          const home = inIslesRegion(e.x) ? PORT_SPAWN : e.x > HIGHLANDS_X || e.x < DEEP_REGION_X ? DEEP_SPAWN : SPAWN_POINT;
+          e.x = e.tx = e.kind === "player" ? home.x : e.spawnX;
+          e.z = e.tz = e.kind === "player" ? home.z : e.spawnZ;
         }
         continue;
       }
+      // a bordo de un barco de línea: el barco te lleva (antes de nada: también sentado, aturdido o en faena)
+      const deckable = e.kind === "player" && !e.boat && e.y <= 1.5 && !(e.fly && MOUNTS[this.mountFor(e)].flies); // (volando no)
+      const onShip = deckable ? aboardShip(ships0, e.x, e.z, 0.05) : -1;
+      if (onShip >= 0) {
+        const a = ships0[onShip]!, b = ships1[onShip]!;
+        if (aboardShip([a], e.tx, e.tz, 0.05) >= 0) [e.tx, e.tz] = carryPoint(a, b, e.tx, e.tz); // el destino del clic, si está en cubierta
+        [e.x, e.z] = carryPoint(a, b, e.x, e.z);
+        e.ry += shipTurn(a, b); // (en faena: si el barco zarpa, moverse la cancela; atracado se pesca desde la borda)
+      }
       e.cooldownLeft = Math.max(0, e.cooldownLeft - DT);
+      e.dodgeCd = Math.max(0, e.dodgeCd - DT); e.iframe = Math.max(0, e.iframe - DT);
       for (let i = 0; i < e.skillCd.length; i++) e.skillCd[i] = Math.max(0, e.skillCd[i]! - DT);
       if (e.buff && (e.buffLeft -= DT) <= 0) e.buff = null;
       const passive = e.kind === "player" ? passiveOf(e.look) : undefined;
@@ -928,7 +1328,10 @@ export class Zone {
         e.regenAcc += e.maxHp * passive.regen * DT;
         if (e.regenAcc >= 1) { const n = Math.min(e.maxHp - e.hp, Math.floor(e.regenAcc)); e.hp += n; e.regenAcc -= n; }
       }
-      if (e.stun > 0) { e.stun -= DT; e.tx = e.x; e.tz = e.z; continue; } // aturdido: ni se mueve ni ataca
+      if (e.burn && (e.burn.t -= DT) <= 0) this.burnTick(e); // la quemadura sigue aunque esté aturdido
+      if (e.dead) continue;
+      if (e.stun > 0) { e.stun -= DT; e.tx = e.x; e.tz = e.z; e.dodge = null; continue; } // aturdido: ni se mueve ni ataca
+      if (e.slow > 0) e.slow = Math.max(0, e.slow - DT); // (la ralentización empieza a contar al descongelarse)
       if (e.pose && this.stepRest(e)) continue; // descansando: quieto (y sin colisiones: está sobre el banco)
       const stats = e.kind === "player" ? PLAYER : e.kind === "boss" ? DRAGON : mobOf(e.mob);
       const md = e.kind === "mob" ? mobOf(e.mob) : undefined;
@@ -936,7 +1339,7 @@ export class Zone {
       if (e.kind === "boss") this.stepDragon(e);
 
       // IA del mob: elegir objetivo, soltarlo si se aleja demasiado del spawn.
-      if (e.kind === "mob") {
+      if (e.kind === "mob" && e.fleeT <= 0 && !e.tele && !e.dash) {
         const cur = e.target !== null ? this.ents.get(e.target) : undefined;
         if (!cur || cur.dead || cur.swim || inSafeZone(cur.x, cur.z) || dist(e.x, e.z, e.spawnX, e.spawnZ) > md!.leash) {
           e.target = null;
@@ -946,9 +1349,9 @@ export class Zone {
         }
       }
 
-      if (e.kind === "player" && this.tick - e.lastInput > INPUT_TIMEOUT_TICKS) { e.ix = 0; e.iz = 0; e.iy = 0; }
+      if (e.kind === "player" && this.tick - e.lastInput > INPUT_TIMEOUT_TICKS) { e.ix = 0; e.iz = 0; e.iy = 0; mvx = mvz = 0; }
       if (e.kind === "player") { // nadar: en el agua, a pie y sin volar; una montura de tierra se queda en la orilla
-        const sw = !e.dead && inWater(e.x, e.z) && e.y <= 0.5 && !(e.fly && MOUNTS[this.mountFor(e)].flies);
+        const sw = !e.dead && !e.boat && inWater(e.x, e.z) && e.y <= 0.5 && !(e.fly && MOUNTS[this.mountFor(e)].flies) && aboardShip(ships1, e.x, e.z) < 0;
         if (sw && !e.swim) {
           if (e.fly) { e.fly = false; this.note(e, "Desmontas: tu montura no sabe nadar."); }
           e.target = null; e.gather = null; if (e.pose) this.standUp(e);
@@ -956,50 +1359,119 @@ export class Zone {
         e.swim = sw;
       }
       const mount = e.fly ? MOUNTS[this.mountFor(e)] : undefined; // vuelan la escoba y el dragón
-      if (mount?.flies) e.y = Math.max(FLY.minY, Math.min(FLY.maxY, e.y + e.iy * FLY.vSpeed * DT));
+      if (mount?.flies) e.y = clampFlyY(e.x, e.z, Math.max(FLY.minY, Math.min(FLY.maxY, e.y + e.iy * FLY.vSpeed * DT))); // techo bajo tierra
       else if (e.y > 0) e.y = Math.max(0, e.y - FLY.fallSpeed * DT); // al desmontar (o en montura de tierra), cae
-      const speed = stats.speed * (mount ? mount.speedMult : passive?.speed ?? 1) * (e.swim ? SWIM.speedMult : 1);
+      const speed = stats.speed * (e.boat ? MOUNTS[e.boat].speedMult : mount ? mount.speedMult : passive?.speed ?? 1) * (e.swim ? SWIM.speedMult : 1);
+      const bx = e.x, bz = e.z; // antes de moverse (barcas y criaturas no pasan del agua a tierra ni al revés)
       const manual = e.ix !== 0 || e.iz !== 0; // con WASD el jugador manda; sin entrada persigue a su objetivo
+      if (manual && e.kind === "player") e.combo.moveT += DT; // moverse entre golpes rompe el combo
       const tgt = e.target !== null ? this.ents.get(e.target) : undefined;
-      if (tgt && !tgt.dead) {
+      if (e.kind === "mob") this.stepMob(e, md!); // criaturas: su propia IA (stepMob) hace golpe y movimiento
+      else if (tgt && !tgt.dead) {
         const d = dist(e.x, e.z, tgt.x, tgt.z);
-        if (d > range * (manual ? 1 : 0.9)) { if (!manual) { e.tx = tgt.x; e.tz = tgt.z; } }
+        if (d > range * (manual ? 1 : 0.9)) { if (!manual && !e.dodge) { e.tx = tgt.x; e.tz = tgt.z; } }
         else {
-          if (!manual) { e.tx = e.x; e.tz = e.z; e.ry = Math.atan2(tgt.x - e.x, tgt.z - e.z); }
-          if (e.cooldownLeft === 0) { this.damage(e, tgt); e.cooldownLeft = stats.cooldown; }
+          if (!manual && !e.dodge) { e.tx = e.x; e.tz = e.z; e.ry = Math.atan2(tgt.x - e.x, tgt.z - e.z); }
+          if (e.cooldownLeft === 0 && !e.dodge) { if (e.kind === "player") this.autoHit(e, tgt); else this.damage(e, tgt); e.cooldownLeft = stats.cooldown; }
         }
       } else if (e.target !== null) e.target = null;
 
-      if (manual) {
-        e.x += e.ix * speed * DT; e.z += e.iz * speed * DT;
+      if (e.kind === "mob") { /* ya movida en stepMob */ }
+      else if (e.dodge) { // rodada: la curva manda sobre la entrada (misma función que la predicción del cliente)
+        const t1 = Math.min(DODGE.dur, e.dodge.t + DT);
+        [e.x, e.z] = dodgeStep(e.x, e.z, e.dodge.dx, e.dodge.dz, e.dodge.t, t1, e.y);
+        e.dodge.t = t1; if (t1 >= DODGE.dur) e.dodge = null;
+        e.tx = e.x; e.tz = e.z;
+      } else if (manual || mvx !== 0 || mvz !== 0) { // (o se soltó a mitad de tick: termina ese trozo)
+        e.x += mvx * speed * DT; e.z += mvz * speed * DT;
         e.tx = e.x; e.tz = e.z;
       } else {
         const ox = e.x, oz = e.z;
-        stepMover(e, stats.speed * (e.swim ? SWIM.speedMult : 1), DT);
+        // jugadores: la misma velocidad que con WASD (montura, pasiva, agua); criaturas y jefe: la suya
+        stepMover(e, e.kind === "player" ? speed : stats.speed * (e.swim ? SWIM.speedMult : 1), DT);
         if (Math.hypot(e.x - ox, e.z - oz) > 1e-4) e.ry = Math.atan2(e.x - ox, e.z - oz);
       }
       if (e.kind !== "boss") [e.x, e.z] = resolveCollisions(e.x, e.z, e.kind === "player" ? 0.4 : mobOf(e.mob).radius, e.y); // el dragón no choca con árboles
-      if (e.kind === "mob" && inWater(e.x, e.z)) { // las criaturas no entran al agua: se quedan en la orilla
-        const a = Math.atan2(e.z - LAKE.z, e.x - LAKE.x), rr = LAKE.r - SWIM.inset + 0.05;
-        e.x = LAKE.x + Math.cos(a) * rr; e.z = LAKE.z + Math.sin(a) * rr;
+      if (e.kind === "mob" && inWater(e.x, e.z) && !inWater(bx, bz)) { e.x = bx; e.z = bz; } // las criaturas no entran al agua: se quedan en la orilla
+      if (e.boat && !this.boatFits(e.boat, e.x, e.z, e.ry)) { e.x = e.tx = bx; e.z = e.tz = bz; } // la barca no sube a tierra ni a los muelles
+      if (deckable) { // en cubierta: palos, toldilla y, navegando, la borda
+        const s = onShip >= 0 ? onShip : aboardShip(ships1, e.x, e.z);
+        if (s >= 0) [e.x, e.z] = shipConstrain(ships1[s]!, e.x, e.z);
+      }
+      if (e.kind === "player" && e.persistent && !e.boat) { // portales y escaleras (a la cota de cada uno)
+        e.travelCd = Math.max(0, e.travelCd - DT);
+        const g = e.travelCd === 0 ? gateAt(e.x, e.z, e.y) : undefined;
+        if (g) this.travel(e, g);
       }
       if (e.gather) this.stepGather(e);
     }
 
-    // los jugadores que aún no han elegido nombre no existen para nadie
-    const entities: EntityState[] = [...this.ents.values()].filter(e => e.kind !== "player" || e.persistent).map(e => ({
-      id: e.id, kind: e.kind, name: e.name, level: e.level, x: e.x, z: e.z, ry: Math.round(e.ry * 100) / 100, y: e.y > 0 ? Math.round(e.y * 10) / 10 : undefined, fly: e.fly || undefined, swim: e.swim || undefined, hp: e.hp, maxHp: e.maxHp, dead: e.dead,
-      weapon: e.equip.weapon, armor: e.equip.armor, look: e.look, buff: e.buff ?? undefined, stun: e.stun > 0 || undefined,
-      act: e.gather?.kind, skinned: (e.dead && e.skinned) || undefined, pose: e.pose ?? undefined,
-      mount: e.kind === "player" && e.mountSel ? this.mountFor(e) : undefined, mob: e.mob,
-    }));
     const down: number[] = [];
     const rich: number[] = [];
     for (let i = 0; i < this.nodeUp.length; i++) { if (this.nodeUp[i]! > this.tick) down.push(i); else if (this.nodeRich[i]) rich.push(i, this.nodeRich[i]!); }
     const events = this.events;
     this.events = [];
+    this.sendSnapshots(events, down.length ? down : undefined, rich.length ? rich : undefined);
+  }
+
+  /** Cada entidad se prepara una vez por tick (entera y sin campos fijos); los receptores comparten esos objetos. */
+  private wireEntities(): { list: WireEnt[]; online: number } {
+    const list: WireEnt[] = [];
+    let online = 0;
     for (const e of this.ents.values()) {
-      if (e.kind === "player") this.send(e.id, { t: "snapshot", tick: this.tick, entities, events, down: down.length ? down : undefined, rich: rich.length ? rich : undefined });
+      if (e.kind === "player") { if (!e.persistent) continue; online++; } // los que aún no han entrado no existen para nadie
+      const short: Omit<EntityState, "kind" | "name" | "level" | "maxHp" | "weapon" | "armor" | "look" | "mount" | "mob"> = {
+        id: e.id, x: Math.round(e.x * 100) / 100, z: Math.round(e.z * 100) / 100, ry: Math.round(e.ry * 100) / 100,
+        y: e.y > 0 ? Math.round(e.y * 10) / 10 : undefined, fly: e.fly || undefined, swim: e.swim || undefined, boat: e.boat ?? undefined, hp: Math.round(e.hp), dead: e.dead,
+        buff: e.buff ?? undefined, stun: e.stun > 0 || undefined, act: e.gather?.kind, skinned: (e.dead && e.skinned) || undefined, pose: e.pose ?? undefined,
+        tgt: e.kind !== "player" && e.target !== null && !e.dead ? e.target : undefined,
+        fx: e.dead ? undefined : ((e.burn ? FX_BURN : 0) | (e.slow > 0 ? FX_SLOW : 0)) || undefined,
+      };
+      const mount = e.kind === "player" && e.mountSel ? this.mountFor(e) : undefined;
+      const full: EntityState = { ...short, kind: e.kind, name: e.name, level: e.level, maxHp: Math.round(e.maxHp), weapon: e.equip.weapon, armor: e.equip.armor, look: e.look, mount, mob: e.mob };
+      const sig = `${full.kind}|${full.name}|${full.level}|${full.maxHp}|${full.weapon ?? ""}|${full.armor ?? ""}|${full.look ?? ""}|${mount ?? ""}|${full.mob ?? ""}`;
+      list.push({ e, full, short, sig });
+    }
+    return { list, online };
+  }
+
+  /** A quién le importa un evento: privados solo a su dueño; chat y avisos a todos; el resto, si ve a alguno de los implicados. */
+  private eventFor(ev: GameEvent, rid: number, seen: Map<number, unknown>): boolean {
+    const near = (id: number | undefined) => id !== undefined && (id === rid || seen.has(id));
+    switch (ev.e) {
+      case "chat": case "announce": return true;
+      case "loot": case "note": case "sold": case "bought": return ev.to === rid;
+      case "hit": return near(ev.from) || near(ev.to);
+      case "death": return near(ev.id) || near(ev.killer);
+      case "cast": return near(ev.id) || near(ev.to);
+      default: return near(ev.id);
+    }
+  }
+
+  /** Snapshot por receptor: solo lo cercano (VIEW_RADIUS; el jefe siempre), campos fijos solo cuando hacen falta y sus eventos. */
+  private sendSnapshots(events: GameEvent[], down: number[] | undefined, rich: number[] | undefined) {
+    const tick = this.tick;
+    const { list, online } = this.wireEntities();
+    for (const r of this.ents.values()) {
+      if (r.kind !== "player") continue;
+      const login = !r.persistent;
+      if (login && tick % LOGIN_SNAPSHOT_EVERY !== 0) continue; // pantalla de inicio: el mundo de fondo, a 2 Hz
+      let memo = this.sent.get(r.id);
+      if (!memo || memo.persistent !== r.persistent) { memo = { persistent: r.persistent, ents: new Map() }; this.sent.set(r.id, memo); } // al entrar, de cero
+      const cx = login ? SPAWN_POINT.x : r.x, cz = login ? SPAWN_POINT.z : r.z;
+      const out: EntityWire[] = [];
+      for (const w of list) {
+        const e = w.e;
+        const m = memo.ents.get(e.id);
+        // histéresis: lo que ya se ve se suelta 15 m más lejos (si no, en el borde aparece y desaparece cada tick)
+        if (e !== r && e.kind !== "boss") { const dx = e.x - cx, dz = e.z - cz; if (dx * dx + dz * dz > (m ? VIEW_R2_KEEP : VIEW_R2)) continue; }
+        if (!m) { memo.ents.set(e.id, { sig: w.sig, full: tick, seen: tick }); out.push(w.full); }
+        else if (m.sig !== w.sig || tick - m.full >= FULL_EVERY_TICKS) { m.sig = w.sig; m.full = tick; m.seen = tick; out.push(w.full); }
+        else { m.seen = tick; out.push(w.short); }
+      }
+      if (memo.ents.size > out.length) for (const [id, m] of memo.ents) if (m.seen !== tick) memo.ents.delete(id); // lo que ya no se envía se olvida
+      const evs = login || !events.length ? [] : events.filter(ev => this.eventFor(ev, r.id, memo!.ents));
+      this.send(r.id, { t: "snapshot", tick, entities: out, events: evs, down, rich, online });
     }
   }
 }

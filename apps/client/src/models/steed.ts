@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import type { MountId } from "@mmorpg/shared";
+import type { MountId, BoatId } from "@mmorpg/shared";
 
 // Monturas de tierra procedurales (low-poly plano, sin assets): caballo, corcel sagrado, cabra montesa y pantera.
 // Miran hacia +Z; el origen está en el suelo.
@@ -164,7 +164,7 @@ function skin(sts: St[], z0: number, z1: number, nz: number, t0: number, t1: num
 // Descripción de cada montura
 // ---------------------------------------------------------------------------------------------------------------
 type Shape = "horse" | "goat" | "panther";
-type Id = Exclude<MountId, "broom" | "dragon">;
+type Id = Exclude<MountId, "broom" | "dragon" | BoatId>;
 interface Pal {
   coat: number; coatD: number; belly: number; mane: number; hoof: number;
   cloth: number; trim: number; leather: number; eye?: number; holy?: boolean; horn?: number;

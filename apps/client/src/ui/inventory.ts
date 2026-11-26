@@ -1,6 +1,6 @@
 // Inventario: ficha del personaje, equipo, oficio con su herramienta y mochila en cuadrícula con pestañas.
 // Mismo lenguaje heráldico plano que el resto de la interfaz (tokens de hud.css).
-import { GATHER_TOOL, ITEMS, MOUNTS, mountOf, type MountId, RARITIES, fmtCoins, PLAYER, classOf, gatherOfJob, jobOf, playerStats, type InvState, type ItemCat, type ItemDef, type LookSel, type Slot } from "@mmorpg/shared";
+import { GATHER_TOOL, bestRod, isBoat, ITEMS, MOUNTS, mountOf, type MountId, RARITIES, fmtCoins, PLAYER, classOf, gatherOfJob, jobOf, playerStats, type InvState, type ItemCat, type ItemDef, type LookSel, type Slot } from "@mmorpg/shared";
 
 const hex = (n: number) => "#" + n.toString(16).padStart(6, "0");
 /** Color del borde de una casilla: la rareza manda (si la tiene); si no, el tier. */
@@ -75,7 +75,7 @@ export function createInventory(el: HTMLElement, onEquip: (item: string) => void
       if (!api.open) return;
       const cls = look ? classOf(look[0]) : undefined;
       const st = playerStats(inv.level, inv.equip, { maxHp: PLAYER.maxHp, damage: PLAYER.damage });
-      const job = jobOf(inv.job), kind = gatherOfJob(inv.job), tool = kind ? GATHER_TOOL[kind] : undefined;
+      const job = jobOf(inv.job), kind = gatherOfJob(inv.job), tool = kind ? (kind === "fish" ? bestRod(inv.inv) ?? GATHER_TOOL.fish : GATHER_TOOL[kind]) : undefined;
       const hasTool = !!tool && (inv.inv[tool] ?? 0) > 0;
       const bar = (a: number, b: number) => `<div class="bar"><i style="width:${Math.min(100, (a / Math.max(1, b)) * 100)}%"></i></div>`;
 
@@ -109,7 +109,8 @@ export function createInventory(el: HTMLElement, onEquip: (item: string) => void
             <p class="${hasTool ? "ok" : "bad"}">${tool ? (hasTool ? `${icon(ITEMS[tool], 18)} ${ITEMS[tool]!.name}` : `Te falta la herramienta (${ITEMS[tool]?.name}): habla con el maestro del gremio.`) : ""}</p>`
             : `<div class="jt"><b>Sin oficio</b></div><p class="bad">Habla con el maestro del gremio para aprender uno.</p>`}
         </section>
-        ${inv.mounts?.length ? `<section class="mounts"><small>Montura (<kbd>R</kbd>)</small><div>${[null, ...inv.mounts].map(m => {
+        ${inv.mounts?.some(m => isBoat(m)) ? `<section class="mounts"><small>Barcas (<kbd>R</kbd> en el agua o al borde de un muelle; va la más rápida)</small><div>${inv.mounts.filter(m => isBoat(m)).map(m => `<button disabled>${MOUNTS[m].name} · ×${MOUNTS[m].speedMult}</button>`).join("")}</div></section>` : ""}
+        ${inv.mounts?.some(m => !isBoat(m)) ? `<section class="mounts"><small>Montura (<kbd>R</kbd>)</small><div>${[null, ...inv.mounts.filter(m => !isBoat(m))].map(m => {
           const id = m ?? mountOf(look), on = (inv.mount ?? null) === m;
           return `<button data-mount="${m ?? ""}" aria-pressed="${on}">${MOUNTS[id].name}${m ? "" : " <em>de tu clase</em>"}${MOUNTS[id].flies ? " · vuela" : ""}</button>`;
         }).join("")}</div></section>` : ""}

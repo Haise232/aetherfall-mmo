@@ -1,7 +1,37 @@
 import { DISTRICTS, PARKS, PARK_PROPS, PLAZA_BENCH_PROPS, type DistrictId } from "./parks";
+import {
+  BOCAMINA, BOCAMINA_HILL, CAVERN, CAVE_PILLARS, DEEP_HOUSES, DEEP_LAMPS, DEEP_REGION_X, DEEP_STAIRS, DEEP_STATUES, GREAT_FORGE, HIGHLANDS_X, HIGHLAND_MOB_ZONES, LAVA_POOLS, MINE_CARTS,
+  STALAGMITES, TUNNEL, WORLD_EAST, domeH, eastRoadDist, inDeepCity,
+} from "./deepforge";
+import {
+  FISH_STALLS, ISLES, ISLES_REGION_X, ISLE_PALMS, LANDS, LIGHTHOUSE, MAINLAND, OCEAN_R, PORT_ANCHOR, PORT_AREA, PORT_CRANES, PORT_HOUSES, PORT_LAMPS, PORT_PLAZA,
+  ISLE_MOB_ZONES, SHIPYARD, WRECK, coastDist, inPortCity, landAt, onDeck, seaDist,
+  BEACH, BEACONS, BELL_TOWER, BREAKWATER_ROCKS, CYPRESSES, FARMS, ISLE_HILLS, MENHIRS, OLIVE_TREES, PORT_FOUNTAIN, PORT_MARKET, PORT_PALMS, PORT_WALL,
+  TEMPLE_ALTAR, TEMPLE_COLUMNS, VINEYARD, WATCHTOWER, WINDMILL, isleFeatureNear,
+  AMPHI, CITY_PLANTS, GRAND_STALLS, QUARRY_ROCKS, ARBORS, BEACH_DECOR, BEACH_PALMS, CAPITAL_FOUNTAIN, CAPITAL_PLANTS, GARLAND_POLES, HAMMOCK_LEN, PALACE_COLLIDERS, PORT_PROPS, SPICE_STALLS, rotAt, rotBox,
+} from "./isles";
+import { TRAVEL_GATES } from "./travel";
+import { CASTLE_ROOMS } from "./castleRooms";
 // Mapa del lobby: Valdoria, ciudad medieval amurallada con castillo. Datos deterministas compartidos:
 // el cliente construye la escena con ellos y el servidor los usa para colisiones y zona segura.
 export const WORLD_HALF = 200;
+/** Límites del mundo: el cuadrado original de Valdoria más las tierras del este (hasta la montaña de Forjahonda). */
+export const WORLD_BOUNDS = { x0: -WORLD_HALF, x1: WORLD_EAST, z0: -WORLD_HALF, z1: WORLD_HALF } as const;
+/**
+ * Límites de cada región: Valdoria y las Cumbres (rectángulo WORLD_BOUNDS), Forjahonda bajo tierra (la galería y la
+ * caverna; las paredes son colisiones) y Aldamar (círculo de mar OCEAN_R: más allá, las corrientes te devuelven).
+ */
+export function clampXZ(x: number, z: number): [number, number] {
+  if (x > ISLES_REGION_X) {
+    const dx = x - ISLES.x, dz = z - ISLES.z, d = Math.hypot(dx, dz);
+    return d <= OCEAN_R ? [x, z] : [ISLES.x + (dx / d) * OCEAN_R, ISLES.z + (dz / d) * OCEAN_R];
+  }
+  if (x < DEEP_REGION_X) return [Math.max(TUNNEL.x0, Math.min(CAVERN.x + CAVERN.r, x)), Math.max(CAVERN.z - CAVERN.r, Math.min(CAVERN.z + CAVERN.r, z))];
+  return [Math.max(WORLD_BOUNDS.x0, Math.min(WORLD_BOUNDS.x1, x)), Math.max(WORLD_BOUNDS.z0, Math.min(WORLD_BOUNDS.z1, z))];
+}
+/** Región de un punto (cada una se dibuja y se mapea por separado). */
+export type RegionId = "valdoria" | "deep" | "isles";
+export const regionAt = (x: number): RegionId => (x > ISLES_REGION_X ? "isles" : x < DEEP_REGION_X ? "deep" : "valdoria");
 export const CITY_R = 130; // radio de la muralla
 export const SAFE_R = 134; // dentro: ciudad, sin combate
 export const PLAZA_R = 17;
@@ -25,6 +55,9 @@ export const CASTLE = { cx: 0, cz: -72, w: 100, d: 56, wallH: 8, wallT: 3, gateH
 export const CASTLE_RECT = { x0: -50, x1: 50, z0: -100, z1: -44 };
 /** Barrio de un punto: fuera de la muralla son los campos; luego el castillo, la Plaza Mayor y cuatro barrios separados por las avenidas. */
 export function districtAt(x: number, z: number): DistrictId {
+  if (x < DEEP_REGION_X) return "deepforge";
+  if (x > ISLES_REGION_X) return inPortCity(x, z) ? "port" : "isles";
+  if (x > HIGHLANDS_X) return "highlands";
   if (Math.hypot(x, z) > CITY_R) return "fields";
   const R = CASTLE_RECT;
   if (x > R.x0 - 2 && x < R.x1 + 2 && z > R.z0 - 2 && z < R.z1 + 2) return "castle";
@@ -42,17 +75,16 @@ export const CASTLE_TOWERS: Tower[] = [
   // (las que rodean el gran salón quedan detrás de su muro norte: el salón es hueco y se camina por dentro)
   { x: 0, z: -95, r: 4.2, h: 58, roof: 0x2f4a6b, style: "keep" }, { x: 18, z: -94.5, r: 5.5, h: 44, roof: 0x3d5a80, style: "keep" },
   { x: -18, z: -93.5, r: 4.5, h: 38, roof: 0x7a2f3a, style: "keep" }, { x: -33, z: -85, r: 4, h: 30, roof: 0x3d5a80 },
-  { x: 33, z: -85, r: 4, h: 33, roof: 0x2f4a6b }, { x: -41, z: -64, r: 3, h: 26, roof: 0x7a2f3a },
-  { x: 41, z: -64, r: 3.2, h: 28, roof: 0x3d5a80 }, { x: -15, z: -59, r: 2.6, h: 22, roof: 0x2f4a6b },
-  { x: 15, z: -59, r: 2.6, h: 24, roof: 0x7a2f3a }, { x: -35, z: -54, r: 3, h: 23, roof: 0x3d5a80, style: "square" },
-  { x: 35, z: -54, r: 3, h: 25, roof: 0x7a2f3a, style: "square" },
+  { x: 33, z: -85, r: 4, h: 33, roof: 0x2f4a6b },
+  { x: -15, z: -59, r: 2.6, h: 22, roof: 0x2f4a6b }, { x: 15, z: -59, r: 2.6, h: 24, roof: 0x7a2f3a },
+  // (las torrecillas de los lados del patio dejaron sitio a la Sala de los Portales y la Biblioteca Real: castleRooms.ts)
   { x: 8, z: -92.3, r: 2.2, h: 54, roof: 0x7a2f3a, style: "spire" }, { x: -9, z: -92.6, r: 2.4, h: 50, roof: 0x3d5a80, style: "spire" },
   { x: -27, z: -67, r: 3, h: 32, roof: 0x7a2f3a, style: "square" }, { x: 27, z: -67, r: 3, h: 35, roof: 0x2f4a6b, style: "square" },
 ];
 // Alas con tejado pegadas a la muralla este y oeste del patio, pórtico del gran salón y parterres.
 export const CASTLE_WINGS = [
-  { x: 43, z: -82, w: 7, d: 16, h: 9, wall: 0xc9bc9f, roof: 0x4a5a78 },
-  { x: -43, z: -82, w: 7, d: 16, h: 10, wall: 0xc9bc9f, roof: 0x7a2f3a },
+  { x: 43, z: -88.5, w: 7, d: 14, h: 9, wall: 0xc9bc9f, roof: 0x4a5a78 },
+  { x: -43, z: -88.5, w: 7, d: 14, h: 10, wall: 0xc9bc9f, roof: 0x7a2f3a },
 ];
 /**
  * Gran salón habitable (salón del trono). Se entra por el arco de la puerta del castillo (z = -74).
@@ -90,10 +122,16 @@ export const LAKE = { x: -168, z: 70, r: 30 };
 export const SWIM = { speedMult: 0.55, inset: 1, depth: 0.62 }; // depth: lo que se hunde un nadador erguido (m): el agua le llega a los hombros
 /** Embarcadero del lago (a pie se camina por encima: no cuenta como agua). Mismas medidas que lo dibuja `lobby.ts`. */
 export const PIER = { x0: LAKE.x + LAKE.r + 3.5, z: LAKE.z + 2, len: 10.5, hw: 1.3 };
-/** ¿Está (x,z) dentro del agua? (`inset`: la orilla húmeda cuenta como tierra; el embarcadero también). */
+/** ¿Está (x,z) dentro del agua? Lago o mar de Aldamar (`inset`: la orilla húmeda cuenta como tierra; embarcaderos y tablados también). */
 export function inWater(x: number, z: number): boolean {
+  if (x > ISLES_REGION_X) return seaDist(x, z) > SWIM.inset && !onDeck(x, z);
   if (Math.hypot(x - LAKE.x, z - LAKE.z) >= LAKE.r - SWIM.inset) return false;
   return !(x <= PIER.x0 && x >= PIER.x0 - PIER.len && Math.abs(z - PIER.z) <= PIER.hw + 0.4);
+}
+/** ¿Cabe la barca en (x, z) mirando a ry? Centro, proa (a `bow` m) y los dos costados (a `beam` m) en el agua. */
+export function boatFits(bow: number, beam: number, x: number, z: number, ry: number) {
+  const fx = Math.sin(ry), fz = Math.cos(ry);
+  return inWater(x, z) && inWater(x + fx * bow, z + fz * bow) && inWater(x + fz * beam, z - fx * beam) && inWater(x - fz * beam, z + fx * beam);
 }
 /** Guarida del dragón, fuera de la muralla al noroeste: claro sin árboles de radio r. */
 export const DRAGON_LAIR = { x: -138, z: -138, r: 16 };
@@ -306,6 +344,14 @@ export const INTERIOR_ROOMS: { x0: number; x1: number; z0: number; z1: number; h
   // gran salón y el paso bajo el arco de la puerta del castillo
   { x0: GREAT_HALL.x - GREAT_HALL.w / 2 + HALL.wallT + 0.4, x1: GREAT_HALL.x + GREAT_HALL.w / 2 - HALL.wallT - 0.4, z0: GREAT_HALL.z - GREAT_HALL.d / 2 + HALL.wallT + 0.4, z1: GREAT_HALL.z + GREAT_HALL.d / 2 - HALL.frontT - 0.3, h: GREAT_HALL.h - 0.6 },
   { x0: -HALL.door / 2 + 0.3, x1: HALL.door / 2 - 0.3, z0: GREAT_HALL.z + GREAT_HALL.d / 2 - HALL.frontT - 0.3, z1: HALL.gateZ + 4.5, h: HALL.doorH - 0.8 },
+  // salas del castillo (Sala de los Portales y Biblioteca Real) y el umbral de su puerta
+  ...CASTLE_ROOMS.flatMap(r => [
+    { x0: r.x0 + r.wall + 0.3, x1: r.x1 - r.wall - 0.3, z0: r.z0 + r.wall + 0.3, z1: r.z1 - r.wall - 0.3, h: r.h - 0.5 },
+    { x0: r.door.x - r.door.w / 2 + 0.3, x1: r.door.x + r.door.w / 2 - 0.3, z0: r.z1 - r.wall - 0.5, z1: r.z1 + 3.5, h: r.door.h - 0.6 },
+  ]),
+  // Forjahonda: túnel y caverna (anillos con techo más alto hacia el centro: la bóveda)
+  { x0: TUNNEL.x0 + 0.5, x1: TUNNEL.x1 + 2, z0: CAVERN.z - TUNNEL.hw + 0.4, z1: CAVERN.z + TUNNEL.hw - 0.4, h: TUNNEL.h - 0.5 },
+  ...[40, 30, 16].map(k => ({ x0: CAVERN.x - k, x1: CAVERN.x + k, z0: CAVERN.z - k, z1: CAVERN.z + k, h: domeH(k * Math.SQRT2) - 1.5 })).filter(b => b.h > 4),
   ...BUILDINGS.filter(isEnterable).flatMap(b => {
     const f = interiorFrame(b), m = WALL_T + 0.35, room = f.box(0, f.depth / 2, f.span - 2 * m, f.depth - 2 * m);
     const door = f.box(0, f.depth + 1.2, doorW(b) - 0.3, 2.8); // umbral: sigue al que entra o sale
@@ -450,6 +496,39 @@ function buildProps() {
   return { trees, rocks };
 }
 export const { trees: TREES, rocks: ROCKS } = buildProps();
+// Tierras altas del este: pinar ralo y muchas rocas (se añaden al final para no mover nada de lo que ya había).
+{
+  const r = rng(5150), B = WORLD_BOUNDS;
+  const free = (x: number, z: number, m: number) =>
+    eastRoadDist(x, z) > ROAD_W / 2 + m + 1 && Math.hypot(x - BOCAMINA_HILL.x, z - BOCAMINA_HILL.z) > BOCAMINA.r + 3 + m &&
+    Math.hypot(x - BOCAMINA.x, z - BOCAMINA.z) > 16 + m &&
+    Object.values(HIGHLAND_MOB_ZONES).every(c => Math.hypot(x - c.x, z - c.z) > c.r * 0.85 + m);
+  for (let i = 0, n = 0; i < 9000 && n < 760; i++) {
+    const x = WORLD_HALF + 2 + r() * (B.x1 - WORLD_HALF), z = (r() * 2 - 1) * (WORLD_HALF + 2);
+    // más espeso hacia los bordes norte y sur y al pie de la montaña; claro junto al camino
+    if (!free(x, z, 1.5) || r() > 0.35 + 0.65 * Math.min(1, Math.abs(z) / 150)) continue;
+    TREES.push({ x, z, s: 0.9 + r() * 0.9, kind: r() < 0.85 ? 0 : 1 }); n++;
+  }
+  for (let i = 0, n = 0; i < 3000 && n < 150; i++) {
+    const x = WORLD_HALF - 2 + r() * (B.x1 - WORLD_HALF), z = (r() * 2 - 1) * (WORLD_HALF - 2);
+    if (!free(x, z, 1)) continue;
+    ROCKS.push({ x, z, s: 0.7 + r() * 1.8, kind: 0 }); n++;
+  }
+}
+// Aldamar: rocas de las costas de las islas pequeñas (al final, como lo de las Cumbres).
+{
+  const r = rng(7070);
+  const nearPort = (x: number, z: number, m: number) => x > PORT_AREA.x0 - m && x < PORT_AREA.x1 + m && z > PORT_AREA.z0 - m && z < PORT_AREA.z1 + m;
+  const M = MAINLAND;
+  // (el bosque del interior de Aldamar ya no existe: la isla grande es la capital y su arbolado son las CITY_PLANTS)
+  for (let i = 0, n = 0; i < 6000 && n < 140; i++) {
+    const l = LANDS[Math.floor(r() * LANDS.length)]!, a = r() * Math.PI * 2, d = Math.sqrt(r()) * l.r, x = l.x + Math.cos(a) * d, z = l.z + Math.sin(a) * d;
+    const cd = coastDist(l, x, z);
+    if (cd > -1.5 || nearPort(x, z, 10) || isleFeatureNear(x, z, 1.5) || ISLE_PALMS.some(p => Math.hypot(p.x - x, p.z - z) < 2.5)) continue;
+    if (!l.rocky && cd < -14 && r() < 0.7) continue; // en las islas rocosas, por todas partes; en las demás, sobre todo en la orilla
+    ROCKS.push({ x, z, s: 0.6 + r() * (l.rocky ? 2.2 : 1.4), kind: 0 }); n++;
+  }
+}
 
 // ---- Colisiones (el servidor es la autoridad) ----
 // `h`: altura del obstáculo. Quien vuela por encima de `h` no choca con él (sin `h` = infinito).
@@ -554,6 +633,34 @@ export const COLLIDERS: Collider[] = (() => {
       add(G.h, { x, z: G.z - G.d / 2 - 0.5, hw: 0.6, hd: 0.5 });
       if (Math.abs(x - G.x) > 11) add(G.h, { x, z: G.z + G.d / 2 + 0.5, hw: 0.6, hd: 0.5 }); } }
   for (const l of LAMPS) add(4.5, { x: l.x, z: l.z, r: 0.22 }); // postes de las farolas
+  // ---- Forjahonda (bajo tierra) ----
+  // Pared de la caverna (anillo, con el hueco de la galería), paredes de la galería, la escalera maciza del fondo
+  // y, en la superficie, el risco de la Bocamina con los pilares de su boca.
+  {
+    const C = CAVERN, T = TUNNEL, gapIn = T.hw + 3.5;
+    for (let i = 0, n = Math.round((2 * Math.PI * C.r) / 2.6); i < n; i++) {
+      const a = (i / n) * Math.PI * 2, x = C.x + Math.cos(a) * (C.r + 0.6), z = C.z + Math.sin(a) * (C.r + 0.6);
+      if (x < C.x && Math.abs(z - C.z) < gapIn) continue;
+      add(C.h + 2, { x, z, r: 3.4 });
+    }
+    for (const s2 of [-1, 1]) add(T.h + 1, { x: (T.x0 + T.x1) / 2, z: C.z + s2 * (T.hw + 0.6), hw: (T.x1 - T.x0) / 2 + 1, hd: 0.6 });
+    add(T.h + 1, { x: DEEP_STAIRS.x0 + (DEEP_STAIRS.len - 0.3) / 2, z: C.z, hw: (DEEP_STAIRS.len - 0.3) / 2 + 0.5, hd: T.hw + 0.6 });
+    const B = BOCAMINA, fx = Math.sin(B.ry), fz = Math.cos(B.ry), sx = Math.cos(B.ry), sz = -Math.sin(B.ry);
+    add(B.h + 2, { x: BOCAMINA_HILL.x, z: BOCAMINA_HILL.z, r: B.r });
+    for (const k of [-1, 1]) add(B.h, { x: B.x + sx * k * (B.hw + 0.9) + fx * 0.6, z: B.z + sz * k * (B.hw + 0.9) + fz * 0.6, r: 1.1 }); // pilares de la boca
+    // la ciudad
+    add(40, { x: GREAT_FORGE.x, z: GREAT_FORGE.z, r: GREAT_FORGE.r });
+    for (const p of CAVE_PILLARS) add(40, { x: p.x, z: p.z, r: p.r });
+    for (const p of LAVA_POOLS) add(1.2, { x: p.x, z: p.z, r: p.r + 0.5 });
+    for (const h of DEEP_HOUSES) { // girada: dos círculos a lo largo de la fachada
+      const tx = Math.cos(h.ry), tz = -Math.sin(h.ry), off = Math.max(0, h.w / 2 - h.d / 2);
+      for (const s of [-1, 1]) add(h.h + 3, { x: h.x + tx * off * s, z: h.z + tz * off * s, r: h.d / 2 + 0.15 });
+    }
+    for (const p of STALAGMITES) add(p.h, { x: p.x, z: p.z, r: p.r });
+    for (const l of DEEP_LAMPS) add(4, { x: l.x, z: l.z, r: 0.25 });
+    for (const k of MINE_CARTS) add(1.6, { x: k.x, z: k.z, hw: 1.3, hd: 0.8 });
+    for (const st of DEEP_STATUES) add(9, { x: st.x, z: st.z, r: 1.6 });
+  }
   // parques y bancos de la Plaza Mayor (ver parks.ts)
   for (const p of [...PARK_PROPS, ...PLAZA_BENCH_PROPS]) add(p.h, p.r !== undefined ? { x: p.x, z: p.z, r: p.r } : { x: p.x, z: p.z, hw: p.hw!, hd: p.hd! });
   // vallas de los campos de cultivo (con la entrada de 6 m del lado sur)
@@ -584,6 +691,90 @@ export const COLLIDERS: Collider[] = (() => {
   // plaza del mercado: cajas, barriles y sacos de los bordes norte y sur, y la carretilla (dejan paso en el centro)
   for (const z of [-34.0, -14.0]) add(1.2, { x: -20.3, z, hw: 1.3, hd: 0.45 }, { x: -11.25, z, hw: 3.3, hd: 0.45 });
   add(1, { x: -18.4, z: -14.0, r: 0.75 });
+  // ---- Salas del castillo: muros (con el hueco de la puerta sur), tejado solo para quien vuela, y sus muebles ----
+  for (const r of CASTLE_ROOMS) {
+    const W = r.h + 7, t = r.wall / 2, w = r.x1 - r.x0, d = r.z1 - r.z0, mx = (r.x0 + r.x1) / 2, mz = (r.z0 + r.z1) / 2, dl = r.door.x - r.door.w / 2, dr = r.door.x + r.door.w / 2;
+    add(W, { x: mx, z: r.z0 + t, hw: w / 2, hd: t }, { x: r.x0 + t, z: mz, hw: t, hd: d / 2 }, { x: r.x1 - t, z: mz, hw: t, hd: d / 2 });
+    add(W, { x: (r.x0 + dl) / 2, z: r.z1 - t, hw: (dl - r.x0) / 2, hd: t }, { x: (dr + r.x1) / 2, z: r.z1 - t, hw: (r.x1 - dr) / 2, hd: t });
+    c.push({ x: r.door.x, z: r.z1 - t, hw: r.door.w / 2, hd: t, h: W, y0: r.door.h }); // dintel
+    c.push({ x: mx, z: mz, hw: w / 2, hd: d / 2, h: W, y0: r.h }); // tejado
+    for (const p of r.props) if (p.h > 0) {
+      const rot = Math.abs(Math.sin(p.ry ?? 0)) > 0.5;
+      add(p.h + 0.2, { x: p.x, z: p.z, hw: (rot ? p.d : p.w) / 2, hd: (rot ? p.w : p.d) / 2 });
+    }
+  }
+  // marcos de los portales: dos postes y una losa detrás (por delante se entra), a la cota de su suelo
+  for (const g of TRAVEL_GATES) if (g.kind === "portal") {
+    const fx = Math.sin(g.ry), fz = Math.cos(g.ry), sx = Math.cos(g.ry), sz = -Math.sin(g.ry), y = g.y ?? 0;
+    const post = (o: { x: number; z: number; r: number }) => c.push(y ? { ...o, y0: y - 0.5, h: y + 4.5 } : { ...o, h: 4.5 });
+    for (const k of [-1, 1]) post({ x: g.x + sx * k * (g.hw + 0.45), z: g.z + sz * k * (g.hw + 0.45), r: 0.35 });
+    for (const k of [-0.6, 0, 0.6]) post({ x: g.x - fx * 0.45 + sx * k, z: g.z - fz * 0.45 + sz * k, r: 0.45 });
+  }
+  // ---- Aldamar: Puerto Escama, faro, pecio y palmeras ----
+  for (const h of PORT_HOUSES) { // giradas 0 o π: cajas alineadas
+    if (h.kind === "customs") { // la aduana tiene soportales: cuerpo macizo atrás y cinco columnas delante (se puede pasar entre ellas)
+      add(h.h + 4, rotBox(h, -h.w / 2, h.w / 2, -h.d / 2, h.d / 2 - 2.3));
+      for (let k = 0; k < 5; k++) add(h.h + 4, { ...rotAt(h, -h.w / 2 + 0.6 + (k * (h.w - 1.2)) / 4, h.d / 2 - 0.5), r: 0.36 });
+      continue;
+    }
+    const hw = (Math.abs(Math.sin(h.ry)) > 0.5 ? h.d : h.w) / 2, hd = (Math.abs(Math.sin(h.ry)) > 0.5 ? h.w : h.d) / 2;
+    add(h.h + 4 + (h.stilts ? 0.6 : 0), { x: h.x, z: h.z, hw, hd });
+  }
+  add(6, { x: PORT_ANCHOR.x, z: PORT_ANCHOR.z, r: PORT_ANCHOR.r });
+  for (const f of FISH_STALLS) add(2.4, { x: f.x, z: f.z, hw: f.d / 2, hd: f.w / 2 });
+  for (const k of PORT_CRANES) add(9, { x: k.x, z: k.z, r: 0.8 });
+  for (const l of PORT_LAMPS) add(4, { x: l.x, z: l.z, r: 0.22 });
+  add(3, { x: SHIPYARD.x, z: SHIPYARD.z, hw: SHIPYARD.len / 2, hd: SHIPYARD.w / 2 });
+  add(LIGHTHOUSE.h + 4, { x: LIGHTHOUSE.x, z: LIGHTHOUSE.z, r: LIGHTHOUSE.r });
+  { const dx = Math.cos(WRECK.ry), dz = -Math.sin(WRECK.ry); for (const k of [-0.36, -0.12, 0.12, 0.36]) add(4, { x: WRECK.x + dx * WRECK.len * k, z: WRECK.z + dz * WRECK.len * k, r: WRECK.w / 2 }); }
+  for (const p of [...ISLE_PALMS, ...PORT_PALMS, ...BEACH_PALMS]) add(7 * p.s, { x: p.x, z: p.z, r: 0.3 * p.s });
+  // ---- Puerto Escama: muralla con sus tres puertas, ermita, mercado, fuente, escollera, balizas y la playa ----
+  {
+    const W = PORT_WALL, t = W.t / 2, seg = (a0: number, a1: number, fixed: number, alongZ: boolean) => {
+      if (a1 - a0 < 0.1) return;
+      add(W.h, alongZ ? { x: fixed, z: (a0 + a1) / 2, hw: t, hd: (a1 - a0) / 2 } : { x: (a0 + a1) / 2, z: fixed, hw: (a1 - a0) / 2, hd: t });
+    };
+    seg(-W.z, -W.mainGate, W.x, true); seg(W.mainGate, W.z, W.x, true);
+    for (const [sd, gx] of [[-1, W.northGateX], [1, W.southGateX]] as const) { seg(W.x, gx - W.sideGate / 2, sd * W.z, false); seg(gx + W.sideGate / 2, W.xEnd, sd * W.z, false); }
+    for (const [x, z] of [[W.x, -W.z], [W.x, W.z], [W.x, -W.mainGate - 2.6], [W.x, W.mainGate + 2.6], [W.xEnd, -W.z], [W.xEnd, W.z]] as const) add(W.h + 3, { x, z, r: 2 }); // torres
+  }
+  // ---- Capital: palacio del Almirante, fuente grande, glorietas, puestos de especias, plantas, postes y playa ----
+  add(30, ...PALACE_COLLIDERS);
+  // ---- ciudad completa: arbolado, mercado grande, anfiteatro y cantera ----
+  for (const p of CITY_PLANTS) add(p.kind === "palm" ? 7 * p.s : p.kind === "banana" ? 4 * p.s : 1.8 * p.s, { x: p.x, z: p.z, r: p.kind === "palm" ? 0.3 * p.s : p.kind === "banana" ? 0.45 * p.s : 0.75 * p.s });
+  for (const st of GRAND_STALLS) add(3.4, { x: st.x, z: st.z, hw: st.w / 2, hd: st.d / 2 });
+  add(AMPHI.h + 2, { x: AMPHI.x, z: AMPHI.z, r: AMPHI.r });
+  for (const q of QUARRY_ROCKS) add(q.h, { x: q.x, z: q.z, r: q.r });
+  add(2, { x: CAPITAL_FOUNTAIN.x, z: CAPITAL_FOUNTAIN.z, r: CAPITAL_FOUNTAIN.r });
+  for (const a of ARBORS) for (const p of a.posts) add(3.4, { x: p.x, z: p.z, r: 0.5 });
+  for (const st of SPICE_STALLS) add(3.4, { x: st.x, z: st.z, hw: st.w / 2, hd: st.d / 2 });
+  for (const p of CAPITAL_PLANTS) add(p.kind === "palm" ? 7 * p.s : p.kind === "banana" ? 4 * p.s : 1.8 * p.s, { x: p.x, z: p.z, r: p.kind === "palm" ? 0.3 * p.s : p.kind === "banana" ? 0.45 * p.s : 0.75 * p.s });
+  for (const g of GARLAND_POLES) add(g.h, { x: g.x, z: g.z, r: 0.16 });
+  for (const p of PORT_PROPS) add(p.h, { x: p.x, z: p.z, r: p.r });
+  for (const b of BEACH_DECOR) {
+    if (b.kind === "hammock") add(1.8, { x: b.x, z: b.z, hw: 0.55, hd: HAMMOCK_LEN / 2 });
+    else add(b.kind === "umbrella" ? 3 : 2.4, { x: b.x, z: b.z, r: b.kind === "umbrella" ? 0.2 : 0.2 });
+  }
+  add(BELL_TOWER.h + 4, { x: BELL_TOWER.x, z: BELL_TOWER.z, r: BELL_TOWER.r });
+  for (const m of PORT_MARKET) add(2.6, { x: m.x, z: m.z, r: 1.3 });
+  add(2, { x: PORT_FOUNTAIN.x, z: PORT_FOUNTAIN.z, r: PORT_FOUNTAIN.r });
+  for (const r of BREAKWATER_ROCKS) add(1.8, { x: r.x, z: r.z, r: r.r * 0.9 });
+  for (const b of BEACONS) add(b.h + 2, { x: b.x, z: b.z, r: b.r });
+  for (const b of BEACH) {
+    const rot = Math.abs(Math.sin(b.ry)) > 0.5, [w, d] = b.kind === "boat" ? [1.6, 4.2] : b.kind === "rack" ? [5, 0.6] : [5, 4];
+    add(b.kind === "hut" ? 4.5 : 1.8, { x: b.x, z: b.z, hw: (rot ? d : w) / 2, hd: (rot ? w : d) / 2 });
+  }
+  // ---- El interior del continente: colinas, aldea, olivar, viñedo, ruinas, menhires, atalaya y cipreses ----
+  for (const h of ISLE_HILLS) add(h.h, { x: h.x, z: h.z, r: h.r * 0.86 });
+  for (const f of FARMS) add(f.h + 3, { x: f.x, z: f.z, hw: f.w / 2, hd: f.d / 2 });
+  add(WINDMILL.h, { x: WINDMILL.x, z: WINDMILL.z, r: WINDMILL.r });
+  for (const o of OLIVE_TREES) add(4 * o.s, { x: o.x, z: o.z, r: 0.4 });
+  for (let k = 0; k < VINEYARD.rows; k++) { const z = VINEYARD.z0 + 1.5 + k * ((VINEYARD.z1 - VINEYARD.z0 - 3) / (VINEYARD.rows - 1)); add(2, { x: (VINEYARD.x0 + VINEYARD.x1) / 2, z, hw: (VINEYARD.x1 - VINEYARD.x0) / 2, hd: 0.35 }); }
+  for (const c2 of TEMPLE_COLUMNS) add(c2.fallen ? 1.2 : c2.h, c2.fallen ? { x: c2.x + 1.5, z: c2.z, hw: 2.2, hd: 0.5 } : { x: c2.x, z: c2.z, r: 0.75 });
+  add(2.1, { x: TEMPLE_ALTAR.x, z: TEMPLE_ALTAR.z, hw: TEMPLE_ALTAR.w / 2, hd: TEMPLE_ALTAR.d / 2 });
+  for (let k = 0; k < MENHIRS.n; k++) { const a = (k / MENHIRS.n) * Math.PI * 2; add(4, { x: MENHIRS.x + Math.cos(a) * MENHIRS.r, z: MENHIRS.z + Math.sin(a) * MENHIRS.r, r: 0.75 }); }
+  add(WATCHTOWER.h + 3, { x: WATCHTOWER.x, z: WATCHTOWER.z, r: WATCHTOWER.r });
+  for (const c2 of CYPRESSES) add(8 * c2.s, { x: c2.x, z: c2.z, r: 0.45 });
   for (const t2 of TREES) add(5.2 * t2.s, { x: t2.x, z: t2.z, r: 0.4 * t2.s });
   for (const p of ROCKS) if (p.s > 0.8) add(1.4 * p.s, { x: p.x, z: p.z, r: 0.55 * p.s });
   return c;
@@ -601,7 +792,7 @@ for (const c of COLLIDERS) {
     }
 }
 
-export const inSafeZone = (x: number, z: number) => Math.hypot(x, z) < SAFE_R;
+export const inSafeZone = (x: number, z: number) => Math.hypot(x, z) < SAFE_R || inDeepCity(x, z) || inPortCity(x, z);
 
 /**
  * Distancia a la que un rayo (origen o, dirección unitaria d) entra en un obstáculo grande (muros, casas, torres...).
@@ -653,7 +844,7 @@ export function resolveCollisions(x: number, z: number, rad: number, y = 0): [nu
       }
     }
   }
-  return [Math.max(-WORLD_HALF, Math.min(WORLD_HALF, x)), Math.max(-WORLD_HALF, Math.min(WORLD_HALF, z))];
+  return clampXZ(x, z);
 }
 
 export { rectDist as _rectDist };

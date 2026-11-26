@@ -1,10 +1,13 @@
 import * as THREE from "three";
+import { groundDetail } from "./grass";
 import { buildFountain } from "./fountain";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import {
   AVENUE_W, BUILDINGS, DISTRICTS, districtAt, interiorFrame, interiorH, isEnterable, CARTS, CASTLE_RECT, CITY_NAME, CITY_R, EXTRA_BUILDINGS, FIELDS, FOUNTAIN, GARDENS, GATE_ANGLES, GATE_HALF_WIDTH,
-  GATE_NAMES, GATE_TOWERS, GREAT_HALL, GODDESS_STATUE, LAKE, LAMPS, PLAZA_R, ROAD_W, ROCKS, STALLS, STALL_KINDS, TREES, WALL_SEGMENTS, WALL_TOWERS, WINDMILLS, WORLD_HALF,
+  GATE_NAMES, GATE_TOWERS, GREAT_HALL, GODDESS_STATUE, LAKE, LAMPS, PLAZA_R, ROAD_W, ROCKS, STALLS, STALL_KINDS, TREES, WALL_SEGMENTS, WALL_TOWERS, WINDMILLS,
+  WORLD_BOUNDS, WORLD_HALF, HIGHLANDS_X, BOCAMINA_HILL, EAST_ROAD, CASTLE_ROOMS,
 } from "@mmorpg/shared";
+import { DEEP_ROOM_LIGHTS } from "./deepforge";
 import { RY, cathedral, gatehouse, guildBanners, house, onFace, tower, type Ctx } from "./buildings";
 import { castle, goddessFountain } from "./castle";
 import type { SkyLights } from "./sky";
@@ -61,24 +64,31 @@ export function buildLobby(scene: THREE.Scene): Lobby {
   const SUN_OFFSET = new THREE.Vector3(40, 90, 26), SUN_DIST = SUN_OFFSET.length();
 
   // --- Suelo ---
-  const outer = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), new THREE.MeshStandardMaterial({ color: 0x33552c, roughness: 1 })); // más allá del límite: suelo de bosque
-  outer.rotation.x = -Math.PI / 2; outer.position.y = -0.05; outer.receiveShadow = true; root.add(outer);
+  const outer = new THREE.Mesh(new THREE.PlaneGeometry(2600, 1600), new THREE.MeshStandardMaterial({ color: 0x33552c, roughness: 1 })); // más allá del límite: suelo de bosque
+  outer.rotation.x = -Math.PI / 2; outer.position.set((WORLD_BOUNDS.x0 + WORLD_BOUNDS.x1) / 2, -0.05, 0); outer.receiveShadow = true; root.add(outer);
 
-  const SEG = 100, EDGE = WORLD_HALF * 2 + 8, gg = new THREE.PlaneGeometry(EDGE, EDGE, SEG, SEG);
-  gg.rotateX(-Math.PI / 2);
+  // suelo del mundo: rectángulo de los límites (+4 m), a unos 4 m por celda
+  const B = WORLD_BOUNDS, GW = B.x1 - B.x0 + 8, GD = B.z1 - B.z0 + 8;
+  const gg = new THREE.PlaneGeometry(GW, GD, Math.round(GW / 4), Math.round(GD / 4));
+  gg.rotateX(-Math.PI / 2); gg.translate((B.x0 + B.x1) / 2, 0, (B.z0 + B.z1) / 2);
   const pos = gg.attributes.position!, colors = new Float32Array(pos.count * 3), tmp = new THREE.Color();
   const meadow = new THREE.Color(0x5d8a43), forest = new THREE.Color(0x3a6431), sand = new THREE.Color(0x9a8a5c);
+  const heath = new THREE.Color(0x6b6a42), gravel = new THREE.Color(0x77705f);
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i), rad = Math.hypot(x, z);
     const n = Math.sin(x * 0.13) * Math.cos(z * 0.11) * 0.5 + Math.sin(x * 0.4 + z * 0.31) * 0.3 + (r() - 0.5) * 0.3;
     tmp.copy(meadow).lerp(forest, THREE.MathUtils.smoothstep(rad, CITY_R + 15, CITY_R + 60));
     const ld = Math.hypot(x - LAKE.x, z - LAKE.z);
     if (ld < LAKE.r + 4) tmp.lerp(sand, THREE.MathUtils.smoothstep(LAKE.r + 4 - ld, 0, 4));
+    // tierras altas del este: brezo y, al acercarse a la montaña, pedrera
+    tmp.lerp(heath, THREE.MathUtils.smoothstep(x, HIGHLANDS_X - 10, HIGHLANDS_X + 40) * (0.55 + 0.45 * Math.max(0, n)));
+    tmp.lerp(gravel, THREE.MathUtils.smoothstep(-Math.hypot(x - BOCAMINA_HILL.x, z - BOCAMINA_HILL.z), -40, -16) * 0.8);
     tmp.multiplyScalar(0.9 + n * 0.16);
     colors[i * 3] = tmp.r; colors[i * 3 + 1] = tmp.g; colors[i * 3 + 2] = tmp.b;
   }
   gg.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  const ground = new THREE.Mesh(gg, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
+  const groundMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }); groundDetail(groundMat); // manchas y grano en coordenadas del mundo
+  const ground = new THREE.Mesh(gg, groundMat);
   ground.receiveShadow = true; root.add(ground);
 
   // suelo adoquinado de la ciudad, avenidas y plaza
@@ -100,9 +110,18 @@ export function buildLobby(scene: THREE.Scene): Lobby {
   // caminos de tierra fuera de las puertas
   const dirt = new THREE.MeshStandardMaterial({ map: noiseTexture(0x8a6e4b, 0.28, { cell: 6, repeat: 1, seed: 41 }), roughness: 1 });
   for (const a of GATE_ANGLES) {
-    const len = WORLD_HALF + 6 - CITY_R, mid = CITY_R + len / 2;
+    if (a === 0) continue; // el del este es una polilínea (abajo)
+    const end = -WORLD_BOUNDS.x0 + 6, len = end - CITY_R, mid = CITY_R + len / 2;
     const m = flat(new THREE.PlaneGeometry(len, ROAD_W), dirt, 0.02); m.rotation.set(-Math.PI / 2, 0, 0); m.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), -a);
     m.position.set(Math.cos(a) * mid, 0.02, Math.sin(a) * mid);
+  }
+  // camino del este: de la puerta, por las Cumbres, hasta la Bocamina (tramos con un disco en cada codo)
+  for (let i = 0; i < EAST_ROAD.length - 1; i++) {
+    const p = EAST_ROAD[i]!, q = EAST_ROAD[i + 1]!, len = Math.hypot(q.x - p.x, q.z - p.z);
+    const seg = dirt.clone(); seg.map = dirt.map!.clone(); seg.map.needsUpdate = true; seg.map.repeat.set(len / 10, 1); // la textura no se estira a lo largo
+    const m = flat(new THREE.PlaneGeometry(len, ROAD_W), seg, 0.02); m.rotation.set(-Math.PI / 2, 0, 0); m.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), -Math.atan2(q.z - p.z, q.x - p.x));
+    m.position.set((p.x + q.x) / 2, 0.02, (p.z + q.z) / 2);
+    if (i > 0) { const k = flat(new THREE.CircleGeometry(ROAD_W / 2, 16), dirt, 0.021); k.position.set(p.x, 0.021, p.z); }
   }
   // patio del castillo + camino central de losas hacia el gran salón
   const cw = CASTLE_RECT.x1 - CASTLE_RECT.x0, cd = CASTLE_RECT.z1 - CASTLE_RECT.z0;
@@ -291,9 +310,12 @@ export function buildLobby(scene: THREE.Scene): Lobby {
   // Luz cálida dentro de los interiores (Gremio y talleres): dos luces que siguen al interior más cercano.
   const roomLights = BUILDINGS.filter(isEnterable).map(b => { const f = interiorFrame(b); return { ...f.at(0, f.depth * 0.55), y: interiorH(b) - 1.1, big: b.kind === "guild" }; });
   for (const dx of [-9, 9]) roomLights.push({ x: GREAT_HALL.x + dx, z: GREAT_HALL.z, y: 9, big: true }); // salón del trono
+  roomLights.push(...DEEP_ROOM_LIGHTS); // Forjahonda (forja, salida del túnel, mina, lava)
+  for (const r of CASTLE_ROOMS) roomLights.push({ x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2, y: r.h - 2, big: true }); // salas del castillo
   const roomPool = [0, 1].map(() => { const pl = new THREE.PointLight(0xffc98a, 0, 14, 1.6); pl.position.set(0, -50, 0); scene.add(pl); return pl; });
   const lightPool: THREE.PointLight[] = [];
-  for (let i = 0; i < 8; i++) { const pl = new THREE.PointLight(0xffb866, 30, 17, 2); pl.position.set(0, -50, 0); scene.add(pl); lightPool.push(pl); }
+  // 7 (no 8): la octava luz es la linterna del jugador de nightLights.ts; así de noche hay las mismas luces que antes (cada PointLight encarece todos los materiales)
+  for (let i = 0; i < 7; i++) { const pl = new THREE.PointLight(0xffb866, 30, 17, 2); pl.position.set(0, -50, 0); scene.add(pl); lightPool.push(pl); }
   let lightClock = 0;
 
   // --- Bosque y rocas (instanciados por trozos para poder descartarlos fuera de pantalla) ---
@@ -510,7 +532,7 @@ export function buildLobby(scene: THREE.Scene): Lobby {
         p.m.position.set(p.base.x + Math.sin(t + p.ph * 9) * 0.3 * k + k * 0.8, p.base.y + 0.3 + k * 3.2, p.base.z);
         p.m.scale.setScalar(0.4 + k * 1.5 - k * k * 1.2);
       }
-      // las 8 luces del pool saltan a las farolas más cercanas al jugador
+      // las luces del pool saltan a las farolas más cercanas al jugador
       lightClock -= dt;
       if (lightClock <= 0) {
         lightClock = 0.3; fv.copy(focus);
@@ -527,20 +549,22 @@ export function buildLobby(scene: THREE.Scene): Lobby {
 }
 
 // ---------- Límite del mundo ----------
-// El servidor no deja pasar de ±WORLD_HALF. Para que no se vea un borde vacío: bosque cerrado justo detrás
+// El servidor no deja pasar de WORLD_BOUNDS. Para que no se vea un borde vacío: bosque cerrado justo detrás
 // del límite, barreras de troncos donde acaban los caminos y una cordillera que cierra el horizonte.
 type Chunked = (geo: THREE.BufferGeometry, mat: THREE.Material, items: { x: number; y?: number; z: number; s: number; sy?: number; ry: number; color: number }[], cell?: number) => void;
 function frontier(chunked: Chunked, pine: THREE.BufferGeometry, round: THREE.BufferGeometry, leaf: THREE.Material, tint: () => number, root: THREE.Object3D) {
-  const r = rng(4242), H = WORLD_HALF;
-  const cheb = (x: number, z: number) => Math.max(Math.abs(x), Math.abs(z));
+  const r = rng(4242), B = WORLD_BOUNDS, H = WORLD_HALF;
+  const CX = (B.x0 + B.x1) / 2, HX = (B.x1 - B.x0) / 2; // el rectángulo es simétrico en z (±H)
+  /** Cuánto se sale (x, z) del rectángulo del mundo (negativo dentro). */
+  const out = (x: number, z: number) => Math.max(Math.abs(x - CX) - HX, Math.abs(z) - H);
   // bosque: muy denso pegado al límite y más claro hacia fuera
   const pines: Parameters<Chunked>[2] = [], rounds: Parameters<Chunked>[2] = [];
   // franja de ~45 m (lo que se ve a pie); más allá tapan las colinas, que cuestan mucho menos que los árboles
-  for (let i = 0, n = 0; i < 40000 && n < 2200; i++) {
-    const x = (r() * 2 - 1) * (H + 45), z = (r() * 2 - 1) * (H + 45), c = cheb(x, z);
-    if (c < H + 2.5) continue;
-    if (r() > 1 - (c - H) / 70) continue; // densidad que decae con la distancia
-    const big = 1.3 + r() * 1.4 + Math.min(1, (c - H) / 30) * 0.8;
+  for (let i = 0, n = 0; i < 60000 && n < 3000; i++) {
+    const x = CX + (r() * 2 - 1) * (HX + 45), z = (r() * 2 - 1) * (H + 45), c = out(x, z);
+    if (c < 2.5) continue;
+    if (r() > 1 - c / 70) continue; // densidad que decae con la distancia
+    const big = 1.3 + r() * 1.4 + Math.min(1, c / 30) * 0.8;
     (r() < 0.82 ? pines : rounds).push({ x, z, s: big, sy: big * (0.9 + r() * 0.35), ry: r() * 6.28, color: tint() }); n++;
   }
   chunked(pine, leaf, pines, 90); chunked(round, leaf, rounds, 90);
@@ -548,6 +572,7 @@ function frontier(chunked: Chunked, pine: THREE.BufferGeometry, round: THREE.Buf
   // barreras de troncos donde los caminos llegan al límite
   const M = new Merge();
   for (const a of GATE_ANGLES) {
+    if (a === 0) continue; // el camino del este acaba en Forjahonda, no en el borde
     const c = Math.cos(a), s = Math.sin(a), d = H - 0.6, tx = -s, tz = c, ry = Math.atan2(-c, -s); // eje x local a lo largo de la tangente
     const at = (along: number, out: number) => ({ x: c * (d + out) + tx * along, z: s * (d + out) + tz * along });
     for (const k of [-1, 1]) { const p = at(k * (ROAD_W / 2 + 0.3), 0); M.cyl("solid", 0.18, 0.22, 1.5, 7, p.x, 0, p.z, 0x5b3d24); }
@@ -573,11 +598,11 @@ function frontier(chunked: Chunked, pine: THREE.BufferGeometry, round: THREE.Buf
   const parts: THREE.BufferGeometry[] = [];
   const base = new THREE.Color(0x3d5f35), rock = new THREE.Color(0x7c7a72), snow = new THREE.Color(0xf2f2ee), tmp = new THREE.Color();
   const hill = new THREE.Color(0x2f5a2c);
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 300; i++) {
     // tres anillos: colinas boscosas pegadas al bosque, montes y picos nevados al fondo
-    const ring = i < 100 ? 0 : i < 150 ? 1 : 2;
-    const a = (i / (ring === 0 ? 100 : 50)) * Math.PI * 2 + (r() - 0.5) * 0.08;
-    const ca = Math.cos(a), sa = Math.sin(a), edge = H / Math.max(Math.abs(ca), Math.abs(sa)); // borde cuadrado en esa dirección
+    const ring = i < 150 ? 0 : i < 225 ? 1 : 2;
+    const a = (i / (ring === 0 ? 150 : 75)) * Math.PI * 2 + (r() - 0.5) * 0.08;
+    const ca = Math.cos(a), sa = Math.sin(a), edge = Math.min(HX / Math.max(Math.abs(ca), 1e-6), H / Math.max(Math.abs(sa), 1e-6)); // borde del rectángulo en esa dirección (desde su centro)
     const far = ring === 2, dist = edge + [55, 140, 230][ring]! + r() * [40, 60, 60][ring]!;
     const h = [14, 45, 90][ring]! + r() * [16, 40, 70][ring]!, rad = Math.min(h * (ring === 0 ? 2.6 + r() : 1.1 + r() * 0.5), dist - edge - 22); // la falda no invade el mundo
     const g = new THREE.ConeGeometry(rad, h, ring === 0 ? 8 : 7, 3).toNonIndexed();
@@ -592,7 +617,7 @@ function frontier(chunked: Chunked, pine: THREE.BufferGeometry, round: THREE.Buf
       col[v * 3] = tmp.r; col[v * 3 + 1] = tmp.g; col[v * 3 + 2] = tmp.b;
     }
     g.setAttribute("color", new THREE.BufferAttribute(col, 3)); g.deleteAttribute("uv"); g.computeVertexNormals();
-    g.rotateY(r() * 6.28); g.translate(ca * dist, 0, sa * dist);
+    g.rotateY(r() * 6.28); g.translate(CX + ca * dist, 0, sa * dist);
     parts.push(g);
   }
   const range = new THREE.Mesh(mergeGeometries(parts)!, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }));

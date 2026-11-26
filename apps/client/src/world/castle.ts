@@ -284,11 +284,11 @@ export function castle(m: Merge, labels: THREE.Object3D, ctx: Ctx) {
   // torres
   CASTLE_TOWERS.forEach((t, i) => tower(m, t, t.h > 20 || i > 5));
   // pasarelas cubiertas entre torres altas (estilo Hogwarts) con ventanas iluminadas
-  const T_ = CASTLE_TOWERS;
-  coveredBridge(m, T_[9]!, T_[8]!, 24); coveredBridge(m, T_[7]!, T_[6]!, 38); coveredBridge(m, T_[6]!, T_[8]!, 38); coveredBridge(m, T_[7]!, T_[10]!, 28);
+  const T_ = (x: number, z: number) => CASTLE_TOWERS.find(t => t.x === x && t.z === z)!; // por posición: quitar una torre no descoloca las demás
+  coveredBridge(m, T_(-33, -85), T_(-18, -93.5), 24); coveredBridge(m, T_(18, -94.5), T_(0, -95), 38); coveredBridge(m, T_(0, -95), T_(-18, -93.5), 38); coveredBridge(m, T_(18, -94.5), T_(33, -85), 28);
   // viaducto de piedra con arco sobre el acceso al gran salón (entre las dos torres delanteras del patio)
   {
-    const a = T_[13]!, b = T_[14]!, len = b.x - a.x - a.r - b.r + 2, cx = (a.x + b.x) / 2, y = 15.4, z = a.z;
+    const a = T_(-15, -59), b = T_(15, -59), len = b.x - a.x - a.r - b.r + 2, cx = (a.x + b.x) / 2, y = 15.4, z = a.z;
     m.at(cx, z);
     m.put("solid", archWallGeo(len, y, 3.0, 13, 11), STONE, cx, 0, z);
     m.box("solid", len + 0.4, 0.5, 3.4, cx, y - 0.1, z, STONE_D);

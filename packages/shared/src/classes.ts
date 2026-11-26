@@ -4,6 +4,8 @@
 //  strike: golpe al objetivo · charge: salta hasta el objetivo y golpea · aoe: daña alrededor de ti
 //  buff: efecto temporal sobre ti · blink: te teletransporta hacia delante · heal: te cura
 // Cualquier habilidad puede además curar (`heal`: fracción de tu vida máxima).
+// Cada habilidad tiene un elemento (`element`, ver elements.ts): decide sus efectos extra y cómo se ve.
+import type { ElementId } from "./elements";
 export type BuffId = "guard" | "rage" | "aegis";
 export const BUFFS: Record<BuffId, { name: string; taken: number; dealt: number }> = {
   guard: { name: "En guardia", taken: 0.4, dealt: 1 }, // recibes el 40 % del daño
@@ -20,6 +22,8 @@ export interface SkillDef {
   buff?: BuffId; dur?: number;
   heal?: number; // fracción de la vida máxima que te cura al lanzarla
   anim: string; // animación del modelo
+  element?: ElementId; // fuego, escarcha, rayo, arcano, luz, sombra o físico (sin él: físico)
+  vfx?: "slam"; // solo presentación: golpe contra el suelo (onda de choque) en vez de tajo en remolino
 }
 export type ClassId = "knight" | "barbarian" | "mage" | "rogue";
 // Pasiva: siempre activa, la aplica el servidor. Cada clase (y cada forma bendecida) tiene la suya.
@@ -36,8 +40,18 @@ export interface PassiveDef {
   lifesteal?: number; // fracción del daño hecho que te cura
 }
 // Monturas (tecla R). Solo la escoba vuela; las demás corren por el suelo y chocan con los muros como a pie.
-export type MountId = "broom" | "horse" | "warhorse" | "goat" | "panther" | "dragon";
-export const MOUNTS: Record<MountId, { name: string; flies: boolean; speedMult: number }> = {
+export type MountId = "broom" | "horse" | "warhorse" | "goat" | "panther" | "dragon" | BoatId;
+/** Embarcaciones (se compran al carpintero de ribera de Puerto Escama): solo navegan, nunca pisan tierra. */
+export type BoatId = "rowboat" | "sailboat" | "carrack";
+export const BOAT_IDS: BoatId[] = ["rowboat", "sailboat", "carrack"];
+/** Casco de cada barca (m): cuánto sobresale la proa por delante del jugador y media manga. Todo tiene que estar en el agua (ver boatFits). */
+export const BOAT_BOW: Record<BoatId, number> = { rowboat: 1.6, sailboat: 2.4, carrack: 3.6 };
+export const BOAT_BEAM: Record<BoatId, number> = { rowboat: 0.8, sailboat: 1.05, carrack: 1.9 };
+export const isBoat = (m: string | null | undefined): m is BoatId => !!m && (BOAT_IDS as string[]).includes(m);
+export const MOUNTS: Record<MountId, { name: string; flies: boolean; speedMult: number; boat?: boolean }> = {
+  rowboat: { name: "Bote de remos", flies: false, speedMult: 1.5, boat: true },
+  sailboat: { name: "Velero", flies: false, speedMult: 2.3, boat: true },
+  carrack: { name: "Carabela", flies: false, speedMult: 2.9, boat: true },
   broom: { name: "Escoba voladora", flies: true, speedMult: 2.6 },
   horse: { name: "Caballo", flies: false, speedMult: 2.3 },
   warhorse: { name: "Corcel sagrado", flies: false, speedMult: 2.4 },
@@ -86,16 +100,16 @@ export const CLASSES: ClassDef[] = [
         palette: { 3: 0xe8ecf2, 7: 0xe8ecf2, 10: 0xdfe4ec, 11: 0xdfe4ec, 4: 0xd6a838, 15: 0xd6a838, 8: 0x2f5fb0, 18: 0x2f5fb0, 12: 0xf4c84a, 6: 0xd6a838, 13: 0x2f5fb0, 19: 0x2f5fb0 }, aura: "paladin", unarmed: ["1H_Sword", "Rectangle_Shield"], shield: "Rectangle_Shield", mount: "warhorse",
         passive: { name: "Juramento de luz", desc: "Bloqueas el 25 % de los golpes, recibes un 15 % menos de daño y recuperas un 1 % de vida por segundo.", block: 0.25, taken: 0.85, regen: 0.01 },
         skills: [
-          { name: "Martillo de justicia", desc: "Golpe sagrado que aturde 2,5 s al objetivo.", cd: 8, kind: "strike", range: 3.5, mult: 1.8, stun: 2.5, anim: "1H_Melee_Attack_Chop" },
-          { name: "Égida sagrada", desc: "6 s: recibes un 70 % menos de daño, pegas un 20 % más y recuperas un 15 % de vida.", cd: 16, kind: "buff", buff: "aegis", dur: 6, heal: 0.15, anim: "Block" },
-          { name: "Consagración", desc: "La luz estalla a tu alrededor: daña a los enemigos cercanos y te cura un 12 %.", cd: 11, kind: "aoe", radius: 5, mult: 1.7, heal: 0.12, anim: "1H_Melee_Attack_Slice_Horizontal" },
+          { name: "Martillo de justicia", desc: "Golpe sagrado que aturde 2,5 s al objetivo.", cd: 8, kind: "strike", range: 3.5, mult: 1.8, stun: 2.5, anim: "1H_Melee_Attack_Chop", element: "light" },
+          { name: "Égida sagrada", desc: "6 s: recibes un 70 % menos de daño, pegas un 20 % más y recuperas un 15 % de vida.", cd: 16, kind: "buff", buff: "aegis", dur: 6, heal: 0.15, anim: "Block", element: "light" },
+          { name: "Consagración", desc: "La luz estalla a tu alrededor: daña a los enemigos cercanos y te cura un 12 %.", cd: 11, kind: "aoe", radius: 5, mult: 1.7, heal: 0.12, anim: "1H_Melee_Attack_Slice_Horizontal", element: "light" },
         ],
       },
     ],
     skills: [
-      { name: "Golpe de escudo", desc: "Golpea al objetivo y lo aturde 2 s.", cd: 8, kind: "strike", range: 3, mult: 1.2, stun: 2, anim: "Block_Attack" },
-      { name: "En guardia", desc: "Durante 5 s recibes menos de la mitad del daño.", cd: 14, kind: "buff", buff: "guard", dur: 5, anim: "Block" },
-      { name: "Barrido", desc: "Tajo amplio que daña a todos los enemigos cercanos.", cd: 10, kind: "aoe", radius: 4, mult: 1.5, anim: "1H_Melee_Attack_Slice_Horizontal" },
+      { name: "Golpe de escudo", desc: "Golpea al objetivo y lo aturde 2 s.", cd: 8, kind: "strike", range: 3, mult: 1.2, stun: 2, anim: "Block_Attack", element: "physical" },
+      { name: "En guardia", desc: "Durante 5 s recibes menos de la mitad del daño.", cd: 14, kind: "buff", buff: "guard", dur: 5, anim: "Block", element: "physical" },
+      { name: "Barrido", desc: "Tajo amplio que daña a todos los enemigos cercanos.", cd: 10, kind: "aoe", radius: 4, mult: 1.5, anim: "1H_Melee_Attack_Slice_Horizontal", element: "physical" },
     ],
   },
   {
@@ -107,9 +121,9 @@ export const CLASSES: ClassDef[] = [
       { name: "Cabeza descubierta", kind: "Barbarian", show: [] },
     ],
     skills: [
-      { name: "Hachazo", desc: "Un golpe brutal al objetivo.", cd: 6, kind: "strike", range: 3, mult: 2.2, anim: "2H_Melee_Attack_Chop" },
-      { name: "Torbellino", desc: "Giras y dañas a todos los enemigos a tu alrededor.", cd: 9, kind: "aoe", radius: 4.5, mult: 1.4, anim: "2H_Melee_Attack_Spin" },
-      { name: "Furia", desc: "Durante 6 s haces un 50 % más de daño.", cd: 18, kind: "buff", buff: "rage", dur: 6, anim: "Cheer" },
+      { name: "Hachazo", desc: "Un golpe brutal al objetivo.", cd: 6, kind: "strike", range: 3, mult: 2.2, anim: "2H_Melee_Attack_Chop", element: "physical" },
+      { name: "Torbellino", desc: "Giras y dañas a todos los enemigos a tu alrededor.", cd: 9, kind: "aoe", radius: 4.5, mult: 1.4, anim: "2H_Melee_Attack_Spin", element: "physical" },
+      { name: "Furia", desc: "Durante 6 s haces un 50 % más de daño.", cd: 18, kind: "buff", buff: "rage", dur: 6, anim: "Cheer", element: "physical" },
     ],
   },
   {
@@ -125,16 +139,16 @@ export const CLASSES: ClassDef[] = [
         passive: { name: "Gracia divina", desc: "Tus habilidades se recargan un 30 % más rápido y el daño que haces te cura un 15 %.", cdMult: 0.7, lifesteal: 0.15 },
         palette: { 8: 0xf6f1e4, 9: 0xf6f1e4, 15: 0xe9d7a0, 10: 0xe8c66a, 17: 0xe8c66a, 5: 0xf0c450, 24: 0xf0c450, 18: 0x8fd4ff, 22: 0xbfe8ff }, aura: "light", unarmed: ["2H_Staff"],
         skills: [
-          { name: "Lanza de luz", desc: "Un rayo de luz atraviesa al objetivo desde muy lejos.", cd: 4, kind: "strike", range: 16, mult: 2.2, anim: "Spellcast_Shoot" },
-          { name: "Sol naciente", desc: "Un estallido cegador daña y deslumbra 2 s a los enemigos cercanos.", cd: 12, kind: "aoe", radius: 7, mult: 1.5, stun: 2, anim: "Spellcast_Raise" },
-          { name: "Plegaria sanadora", desc: "La diosa te devuelve un 35 % de tu vida.", cd: 16, kind: "heal", heal: 0.35, anim: "Spellcast_Long" },
+          { name: "Lanza de luz", desc: "Un rayo de luz atraviesa al objetivo desde muy lejos.", cd: 4, kind: "strike", range: 16, mult: 2.2, anim: "Spellcast_Shoot", element: "light" },
+          { name: "Sol naciente", desc: "Un estallido cegador daña y deslumbra 2 s a los enemigos cercanos.", cd: 12, kind: "aoe", radius: 7, mult: 1.5, stun: 2, anim: "Spellcast_Raise", element: "light" },
+          { name: "Plegaria sanadora", desc: "La diosa te devuelve un 35 % de tu vida.", cd: 16, kind: "heal", heal: 0.35, anim: "Spellcast_Long", element: "light" },
         ],
       },
     ],
     skills: [
-      { name: "Descarga arcana", desc: "Proyectil que golpea al objetivo desde lejos.", cd: 4, kind: "strike", range: 14, mult: 1.8, anim: "Spellcast_Shoot" },
-      { name: "Nova de escarcha", desc: "Daña y congela 2,5 s a los enemigos cercanos.", cd: 12, kind: "aoe", radius: 6, mult: 1.2, stun: 2.5, anim: "Spellcast_Raise" },
-      { name: "Parpadeo", desc: "Te teletransportas 8 m hacia delante.", cd: 10, kind: "blink", range: 8, anim: "Dodge_Forward" },
+      { name: "Descarga arcana", desc: "Orbe arcano que golpea desde lejos; pega más fuerte a quien está quemado, helado o aturdido.", cd: 4, kind: "strike", range: 14, mult: 1.8, anim: "Spellcast_Shoot", element: "arcane" },
+      { name: "Nova de escarcha", desc: "Daña y congela 2,5 s a los enemigos cercanos; al descongelarse siguen ralentizados.", cd: 12, kind: "aoe", radius: 6, mult: 1.2, stun: 2.5, anim: "Spellcast_Raise", element: "frost" },
+      { name: "Parpadeo", desc: "Te teletransportas 8 m hacia delante.", cd: 10, kind: "blink", range: 8, anim: "Dodge_Forward", element: "arcane" },
     ],
   },
   {
@@ -146,9 +160,9 @@ export const CLASSES: ClassDef[] = [
       { name: "Sin capa", kind: "Rogue", show: [] },
     ],
     skills: [
-      { name: "Puñalada", desc: "Estocada rápida y fuerte al objetivo.", cd: 5, kind: "strike", range: 3, mult: 2, anim: "1H_Melee_Attack_Stab" },
-      { name: "Paso sombrío", desc: "Apareces junto a un objetivo lejano y lo golpeas.", cd: 10, kind: "charge", range: 12, mult: 1.5, anim: "Dualwield_Melee_Attack_Stab" },
-      { name: "Bomba de humo", desc: "Aturde 3 s a los enemigos cercanos.", cd: 14, kind: "aoe", radius: 4, mult: 0.5, stun: 3, anim: "Throw" },
+      { name: "Puñalada", desc: "Estocada rápida y fuerte al objetivo.", cd: 5, kind: "strike", range: 3, mult: 2, anim: "1H_Melee_Attack_Stab", element: "physical" },
+      { name: "Paso sombrío", desc: "Apareces junto a un objetivo lejano y lo golpeas.", cd: 10, kind: "charge", range: 12, mult: 1.5, anim: "Dualwield_Melee_Attack_Stab", element: "shadow" },
+      { name: "Bomba de humo", desc: "Aturde 3 s a los enemigos cercanos.", cd: 14, kind: "aoe", radius: 4, mult: 0.5, stun: 3, anim: "Throw", element: "shadow" },
     ],
   },
 ];

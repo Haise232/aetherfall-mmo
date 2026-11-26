@@ -37,6 +37,12 @@ Luego abre `http://localhost:8787`.
   - `talkToNpc` / `advanceQuest` / `completeQuest` manejan la entrega.
 - Persistencia: columnas `quest`, `quest_count`, `completed_quests` en SQLite.
 
+### Misiones principales y secundarias (guiado y cadenas)
+- `QUESTS` en `quests.ts`: `kind` "main" (una sola cadena, `MAIN_CHAIN`, capítulos) o "side". Tipos `talk` (habla con `target`), `kill`, `collect`, `pray`, `visit` (`place`). `turnIn` (a quién se entrega), `minLevel`/`job`/`requires` (`questLock`), `next` (la siguiente se acepta sola), recompensa con `coins`.
+- Servidor: principal en `p.quest`/`questCount`; secundarias en `p.sides` (columna `side_quests`, máx. `MAX_SIDE_QUESTS`). Mensajes `questAccept`/`questAbandon`; `questTalk` entrega/completa todo lo de ese NPC. Bloqueadas por requisito no avanzan. Partidas sin principal siguen con `resumeMain`. Las continuaciones abandonadas se vuelven a ofrecer (`offersOf`).
+- Guiado (`questGuide.ts`): `questStep` da el texto y el destino (NPC, zona de la criatura, punto de recolección o lugar); `npcsWithOffers` = NPC con "!". Cliente: panel con todas (clic = seguir; la seguida mueve la flecha y el minimapa; si la principal está bloqueada sugiere el "!" más cercano), diálogo con fichas (Entregar/Aceptar), diario con J (`ui/quest.ts`).
+- Pruebas: `npx tsx tools/bots/quest-check.ts`.
+
 ### Rezar
 - Cliente inicia rezo con `F` cerca de `GODDESS_STATUE` (al fondo de la nave de la catedral, a menos de `PRAY_RANGE`).
 - Duración 21 s, con fade out del audio y del aro de luz en el último segundo.
@@ -84,6 +90,9 @@ Luego abre `http://localhost:8787`.
 ### Cielo y ciclo de día y noche
 - `apps/client/src/world/sky.ts`: cúpula con shader (degradado, sol, luna, estrellas, nubes) y control de luces, niebla, farolas y ventanas.
 - La hora sale de `Date.now()` y `DAY_CYCLE_SEC` (shared): todos los clientes coinciden sin mensajes. `?hora=21` en la URL fija la hora para pruebas.
+- `sky.night` (0 día, 1 noche) es el factor que enciende farolas y ventanas; úsalo para lo nocturno. De noche: luna fría direccional más fuerte que el relleno del cielo (contraste), halo de luna, resplandor en el horizonte y niebla azul más cercana.
+- `world/nightLights.ts`: charcos de luz en el suelo (InstancedMesh aditivo con textura radial de canvas) y halos (`THREE.Points`) en farolas de avenida y de parque, braseros y farol del embarcadero, más una linterna tenue sin sombra sobre el jugador (PointLight visible solo de noche). Cada PointLight visible cuesta mucho (una más bajó ~25 % los fps): por eso el pool de farolas de `lobby.ts` tiene 7 luces (la 8.ª es la linterna) y ambas se encienden con el mismo umbral (una sola recompilación al anochecer). No añadas luces reales para efectos nocturnos: usa planos/sprites aditivos.
+- `world/fireflies.ts`: ~770 luciérnagas en un único `THREE.Points` con shader (deriva, parpadeo y fundido por distancia en GPU; la CPU solo pone uniforms). Enjambres deterministas en parques, orilla del lago, bordes del bosque y prados; nunca en calles, mercado ni edificios. Visibles a < 80 m del jugador, con `sky.night` > ~0,35.
 
 ### NPCs
 - Renderizados con `createNpcs` en `apps/client/src/world/npcs.ts`.
@@ -92,10 +101,14 @@ Luego abre `http://localhost:8787`.
 
 ### Oficios de recolección
 - Oficios: Pescador, Peletero, Recolector y Minero (`JOBS` en `quests.ts`). Reglas, botín y puntos en `packages/shared/src/gather.ts` (`GATHER`, `GATHER_LOOT`, `GATHER_NODES`, `GATHER_TOOL`).
-- E interactúa: habla si hay un NPC al lado; si no, empieza la faena en el recurso más cercano (mensaje `gather`). El servidor valida oficio, herramienta, distancia y que el punto no esté agotado; la faena se cancela al moverse, atacar o montar.
+- E interactúa: habla si hay un NPC al lado; si no, empieza la faena en el recurso más cercano (mensaje `gather`). Durante la faena, E (y en la picada también el clic) manda `hook`. El servidor valida oficio, herramienta, distancia y que el punto no esté agotado; la faena se cancela al moverse, atacar o montar.
 - El maestro del gremio entrega la herramienta al elegir oficio (y al entrar, si falta). Cambiar de oficio reinicia su nivel.
-- Snapshot: `down` (puntos agotados), `act` en la entidad (faena en curso), `skinned` (lobo ya desollado). Eventos `note` (aviso privado) y `gathered`.
+- Snapshot: `down` (puntos agotados), `act` en la entidad (faena en curso), `skinned` (lobo ya desollado). Eventos `note` (aviso privado), `gathered`, `bite`, `fishMiss` y `perfect`; mensaje `hook`.
 - Cliente: `world/nodes.ts` (vetas, matas, bancos de peces, destellos de tu oficio), `ui/gather.ts` (barra de faena), rombos verdes en el minimapa.
+- Herramientas en la mano y animación de faena (para todos, según `act` del snapshot y los eventos): `models/tools.ts` (caña en tramos que se dobla con anillas y carrete, hoz, pico, cuchillo, cesta en la mano izquierda al recoger hierbas y nasa en la cadera al pescar, flotador y pez), `Character.setTool` (cuelga de `handslotr` y oculta el arma; giro por herramienta en `TOOL_ROT`) y `Character.setWork` (capa por código encima del mezclador, como el nado: agachado con tajo de hoz, de rodillas con el cuchillo, lanzar/sostener/cobrar con la caña; el pico recorre el clip `2H_Melee_Attack_Chop` según la fase). Todo lo del mundo (sedal en curva, flotador que cabecea y se hunde, pez volando a la cesta, hojas, chispas y lascas, sacudida de la mata con `nodes.poke`) en `world/gatherFx.ts`; sonido sintetizado en `world/gatherSound.ts` (`renderTest`).
+- Pesca con picada (`FISHING` en `gather.ts`): el servidor programa la picada (`fishBiteDelay`) y emite `bite {id}`; hay `window` s (+ el rtt que el cliente manda en `ping`, acotado a `maxLag`, + un tick) para mandar `hook` (E o clic). A tiempo: captura con `rarityBonus` niveles de más en la tirada de rareza. Tarde o sin pulsar: `fishMiss` y vuelve a lanzar solo (la faena sigue hasta que te mueves). Pulsar antes de la picada (ya lanzado) asusta al pez: `fishMiss {early}` y otra espera; mientras lanza o recoge, pulsar no cuenta. Así aporrear E nunca pesca.
+- Ritmo en hierbas y mineral (`RHYTHM`): cada golpe dura `period` s; `hook` con la fase en la zona dorada (descontando el rtt) es un golpe perfecto (`perfect {id}`, la faena termina `bonus` s antes). Un intento por golpe. Sin pulsar, todo dura lo de siempre. La barra (`ui/gather.ts`) dibuja el cursor y la zona; en la pesca, "¡Pica! (E)" grande mientras dura la ventana.
+- Pruebas: `npx tsx tools/bots/gather-check.ts`.
 - Rarezas: `RARITIES` en `items.ts` (común, poco común, rara, épica, legendaria; multiplican precio y experiencia de oficio). Cada recurso recolectable tiene sus variantes registradas en `ITEMS` con id `base@r` (r = 1..4); usa `baseItem`, `rarityOf`, `withRarity`. La tirada (`rollRarity`) mejora con el nivel del oficio; los puntos ricos (`rollRichness`, `rich` en el snapshot) brillan de su color y la garantizan a menudo. Las misiones de recolectar cuentan cualquier rareza.
 
 ### Casa de subastas y moneda
@@ -131,7 +144,7 @@ Luego abre `http://localhost:8787`.
 - Monturas ganadas: `Ent.mounts`/`mountSel` (columna `mounts`, JSON `{have, sel}`), en `InvState.mounts`/`mount` y `EntityState.mount`. Usa siempre `mountFor(e)` en el servidor y `mountIdOf(state)` en el cliente (no `mountOf(look)` a secas). Mensaje `pickMount` (selector en el inventario).
 
 ### Enemigos por niveles
-- Catálogo en `packages/shared/src/mobs.ts` (`MOBS`, `mobOf`, `MOB_SPAWN_POINTS`): lobo 1, jabalí 3, araña 5, bandido 7, esqueleto 9, trol 12, cada uno con sus cifras, botín, experiencia y zona. Las zonas (`MOB_ZONES` en `world.ts`) son claros sin árboles para que se vea el combate. Solo se desuellan los que tienen `skin`.
+- Catálogo en `packages/shared/src/mobs.ts` (`MOBS`, `mobOf`, `MOB_SPAWN_POINTS`; separación mínima entre puntos `MOB_SPACING`): lobo 1, jabalí 3, araña 5, bandido 7, esqueleto 9, trol 12, cada uno con sus cifras, botín, experiencia y zona. Las zonas (`MOB_ZONES` en `world.ts`) son claros sin árboles para que se vea el combate. Solo se desuellan los que tienen `skin`.
 - Servidor: `spawnMob`, y en `step` las cifras salen de `mobOf(e.mob)`; `reward(p, id)` usa el botín y la experiencia del tipo y `progressKill(p, id)`. El snapshot lleva `mob`.
 - Cliente: `models/mobs/` (registro `createMobModel` en `index.ts`, contrato `MobModel` en `types.ts`). Animales en `animals.ts` (lobo y araña: modelos CC0 de Quaternius en `public/models/mobs/`; jabalí procedural en `quadruped.ts`). Humanoides en `humanoids.ts` (bandido = KayKit Rogue_Hooded repintado; esqueleto = KayKit Skeletons, CC0; trol = rig del Barbarian deformado en `troll.ts`; carga común en `rig.ts`). Créditos en `public/models/mobs/CREDITOS-*.md`.
 
@@ -144,6 +157,76 @@ Luego abre `http://localhost:8787`.
 - `main.ts`: límites `MAX_CONN`/`MAX_PER_IP` (IP real de `CF-Connecting-IP` si llega del propio equipo), ping cada 30 s, copia `VACUUM INTO` al arrancar y cada día en `data/backups` (últimas `BACKUP_KEEP`), y apagado limpio con SIGTERM (guarda a todos y cierra con código 1012; el cliente espera a `/salud` y recarga solo).
 - Servicios systemd en `deploy/` (`valdoria.service` aislado: solo ve el proyecto y escribe en `apps/server/data`; `valdoria-tunnel.service` con el túnel rápido). Scripts: `sudo deploy/instalar.sh`, `deploy/direccion.sh` (dirección actual), `deploy/actualizar.sh` (compila y reinicia), `sudo deploy/desinstalar.sh`.
 - No ejecutes `npm run dev` a la vez que el servicio: comparten puerto 8787 y base de datos.
+
+### Red y movimiento propio
+- Snapshot por receptor (`sendSnapshots` en `zone.ts`): solo lo que está a `VIEW_RADIUS` (110 m, se suelta a +15 m; el jefe siempre); campos fijos (`ENTITY_STATIC_KEYS`) solo la primera vez y cada 40 ticks (`EntityWire`; el cliente completa con `mergeEntity`). Eventos privados (`to`) solo a su dueño. Login: snapshot a 2 Hz. WebSocket con permessage-deflate (`WS_DEFLATE=0` lo apaga). `online` = jugadores en todo el mundo.
+- `ping`/`pong` cada 2 s: latencia en el HUD. `zone.subTick` (solo el servidor real): la entrada cuenta desde que llega dentro del tick.
+- Cliente: los demás se dibujan 100 ms en el pasado interpolando muestras (`sampleAt`). Propio: andando solo corrige si se sale > 2,5 m del camino reciente (`histNearest`); quieto, corrige cuando el servidor también está quieto. No depende del rtt. `?debug` expone `window.__dbg()` (y `__scene` para inspeccionar la escena).
+- Ratón: clic en el suelo = `moveTo` (anillo dorado), los dos botones = avanzar, V = bloquear el ratón (pointer lock, mira `#crosshair`; clic actúa sobre el centro). Simulación de la parada: ver memoria del proyecto.
+
+### Combate (esquiva, ataques anunciados, combo, IA)
+- Decisiones y cifras (primer ajuste) en `docs/adr/002-combate.md`. Reglas compartidas en `shared/combat.ts`: `DODGE`, `COMBO`, `dodgeStep` (rodada con colisiones, la usan servidor y predicción), `inTeleZone` (forma de los ataques anunciados).
+- Esquiva: mensaje `dodge {dx,dz}` (Shift o Q a pie; en escoba Shift baja). Servidor: `Ent.dodge`/`dodgeCd`/`iframe`; durante `iframe` `damage` no hace daño y emite `evade`. Eventos `dodge {id,dx,dz}`. Cliente: `myDodge` en `control()` (cuenta como moverse para la reconciliación), animación con los clips `Dodge_*` del modelo, casilla propia en `ui/skills.ts`.
+- Ataques anunciados: `special` de cada tipo en `mobs.ts` (forma, preparación, recarga, ×daño, `dash` = salto/embestida). Servidor: `startTele`/`resolveTele` (evento `telegraph`, `ms: 0` = cancelado al aturdir o morir). Cliente: `world/telegraph.ts` (zona roja que se llena, rastro de la esquiva, marca sobre quien te tiene de objetivo); la postura (inclinación de `rot`) en `combatFrame` de `main.ts`.
+- IA en `stepMob` (`zone.ts`): reparto en ángulo alrededor del objetivo (`attackers`), pasos laterales, `kite` (araña a distancia), `flee` (lobo y bandido < 20 %), `callHelp` (mismo tipo a < 12 m, con la rejilla `mobGrid`). Todo O(n) por tick salvo la separación dentro de cada grupo.
+- Combo: `autoHit` (3.er golpe seguido sin moverse > 0,5 s: ×1,5 y empujón; `hit.combo`). Snapshot: `tgt` (a quién persigue una criatura).
+- Cliente (`main.ts`, bloque «Combate»): `combatEvents` se llama antes del bucle general de eventos; habilidades optimistas (`pendingCast`, se devuelve la recarga si no llega su `cast` en 300 ms + rtt), cola (`queued`, 0,4 s), primer golpe local (`localSwing`), Tab (`cycleTarget`) y paso al siguiente atacante (`nextAttacker`).
+- Pruebas: `npx tsx tools/bots/combat-check.ts`.
+- Elementos (ADR 002, «Habilidades y elementos»): cada `SkillDef` lleva `element` (fuego, escarcha, rayo, arcano, luz, sombra, físico); reglas y cifras en `shared/elements.ts` (`BURN`, `SLOW`, `CHAIN`, `ARCANE_BONUS`, `chainTargets`). Servidor: `damage(..., { el, dot, chain })` aplica quemadura (`Ent.burn`, tics en `burnTick`), ralentización (`Ent.slow`, solo criaturas, en `moveMob`; no cuenta mientras está aturdida) y +15 % arcano a objetivos con estado; la cadena de rayo se calcula en `cast` y viaja en `cast.chain`. Snapshot: `fx` (máscara `FX_BURN`/`FX_SLOW`, dinámico). `hit` lleva `el`, `dot` (tic: número pequeño, sin sacudida) y `chain`. Las claves `s{casilla}o{opción}` dependen del orden: para cambiar una habilidad, sustituye su contenido (así se cambió Tormenta por Cadena de relámpagos), no reordenes.
+- Efectos de habilidades: `world/spellFx.ts` (no en `fx.ts`, que es del sistema de golpes). `spellFx.cast(sk, {...})` desde `onCast` de `main.ts` (devuelve true si ya dibujó el proyectil/rayo), `spellFx.hit` en los `hit` con `el` y `spellFx.update(dt, collectStatus())` cada fotograma para los estados. Todo con pools fijos y un shader polar de placas (modos en `M`); sin luces reales. `vfx: "slam"` en una habilidad física = onda de choque en el suelo en vez de tajo. La mano para sacar el hechizo se busca por nombre (`handslotr`) en el modelo, sin tocar `Character`.
+
+### Regiones del mundo
+- El mundo son tres regiones separadas en el plano (todo a y = 0), sin paso a pie entre ellas salvo por puertas: Valdoria y las Cumbres (rectángulo `WORLD_BOUNDS`), Forjahonda bajo tierra (x < `DEEP_REGION_X`) y Aldamar (x > `ISLES_REGION_X`, círculo de mar `OCEAN_R`). `regionAt(x)`; para limitar usa siempre `clampXZ(x, z)` (ya no existen `clampX`/`clampZ`).
+- Lo nuevo de cada región se añade **al final** de `TREES`, `ROCKS`, `GATHER_NODES` y `MOB_SPAWN_POINTS` (no mover ids). La rejilla de colisiones admite |x| < ~5000.
+- Cliente: cada región se dibuja aparte (la de Aldamar se construye la primera vez que la cámara se acerca; el portal lo tapa con el fundido). Minimapa por regiones (`REGIONS` en `ui/minimap.ts`, fondo prerenderizado al entrar).
+
+### Tierras del este y Forjahonda (capital minera bajo tierra)
+- Datos en `packages/shared/src/deepforge.ts` (sin dependencias). Cumbres de Hierro (x > `HIGHLANDS_X`): pinar, rocas, vetas/hierbas, esqueletos y troles extra (`HIGHLAND_MOB_ZONES`). El camino de la Puerta Este es una polilínea (`EAST_ROAD`, `eastRoadDist`) que tuerce al noreste hasta la **Bocamina** (`BOCAMINA`, risco `BOCAMINA_HILL`): no está alineada con la puerta.
+- Ya no hay montaña: Forjahonda está en su propia región subterránea. La Bocamina tiene una escalera que baja (puerta `mine_down` de `TRAVEL_GATES`) al pie de la escalera de la galería (`DEEP_STAIRS`, maciza); la galería (`TUNNEL`) lleva a la caverna (`CAVERN`, techo `domeH`). Subir la escalera (`mine_up`) devuelve a la Bocamina.
+- Colisiones: anillo en la pared de la caverna, paredes de la galería, la escalera y, arriba, el risco y los pilares de la boca. `clampFlyY` mantiene a los voladores bajo el techo. `undergroundAt` = 1 en toda la región (sin sol, niebla cercana, sin pájaros).
+- Ciudad: `DEEP_HOUSES`, Gran Forja, lava, pilares, estalagmitas, farolas, estatuas, vagonetas, mina con 4 vetas; zona segura (`inDeepCity`). Quien muere en las Cumbres o bajo tierra reaparece en `DEEP_SPAWN`. NPC: Hilda, Brunilda y Bruno.
+- Cliente: `world/deepforge.ts` (`bocaminaHill`, `bocaminaGate`, `farRange` en la superficie; galería con la escalera y el pozo de luz, caverna y ciudad bajo tierra; cada grupo solo se ve en su región).
+- Pruebas: `npx tsx tools/bots/deep-check.ts`.
+
+### Salas del castillo y portales (viajes)
+- `packages/shared/src/castleRooms.ts`: `CASTLE_ROOMS`, dos alas huecas a los lados del patio del castillo con la puerta al patio delantero (muro sur): la **Sala de los Portales** (este; portales de viaje, estrado con orrery `PORTAL_DAIS`, braseros de cristal, estanterías, estatuas; archimago Eldrin) y la **Biblioteca Real** (oeste; hileras de estanterías, mesas, globo, atril, chimenea; archivera Sabina). Cada mueble (`RoomProp`) es una caja: el servidor saca de ahí sus colisiones (`world.ts`) y el cliente lo dibuja con el mismo dato (`world/castleRooms.ts`). Las alfombras (`rug`) no chocan. `castleRoomAt`/`castleRoomOf`.
+- Muros con el hueco de la puerta y dintel (`y0`), tejado solo para quien vuela, y sus entradas en `INTERIOR_ROOMS`. Ocupan el sitio de cuatro torrecillas del patio (ya no están en `CASTLE_TOWERS`); las pasarelas y el viaducto de `castle.ts` buscan sus torres por posición, no por índice.
+- Suelos de las salas: planos con más desplazamiento de profundidad que el enlosado del patio (que cubre todo el recinto). Por fuera, zócalo y cornisa son franjas junto a los muros, nunca una losa maciza sobre la planta.
+- `packages/shared/src/travel.ts`: `TRAVEL_GATES` con los portales de la Sala (`CASTLE_PORTALS`, en su muro norte) y los de vuelta desde `DEEP_PORTAL` y `PORT_PORTAL`, y la escalera de la Bocamina en los dos sentidos. Cada puerta tiene su cota `y` (todas a 0 ahora) y la llegada la suya (`dest.y`); `gateAt(x, z, y)`.
+- El servidor, al pisar la zona (también volando bajo), lleva al jugador a `dest` y emite `travel {id, gate}`; `TRAVEL_COOLDOWN` evita rebotes. El cliente hace el fundido (`#travelfade`) y recoloca la predicción.
+- Cliente: `world/portals.ts` (portales con shader de remolino y el orrery; exporta `runeTexture`). Sin luces reales: cada sala usa una luz de interior del pool de `lobby.ts`.
+
+### Césped
+- `world/grass.ts`: matas de hierba alrededor de la cámara (una malla instanciada, unas 28 000 matas en 46 m; todo en la GPU, viento en el sombreador). Un mapa por región (`valdoriaAt`, `islesAt`: densidad y sequedad; se calcula al entrar) dice dónde hay hierba: nada en la ciudad, caminos, lago, campos, guarida, granjas, molinos ni la Bocamina; rala y seca en las Cumbres. Los colores del sombreador van en espacio lineal (como los del suelo).
+- `groundDetail(material)`: manchas de hierba seca y lozana y grano fino en coordenadas del mundo para el suelo de Valdoria.
+
+### Aldamar y Puerto Escama (continente rodeado de mar)
+- `packages/shared/src/isles.ts` (sin dependencias): `LANDS` (continente y 5 islas; costa = radio + armónicos, `landR`, `coastDist`, `seaDist`, `landAt`), `PORT` (punto de costa del puerto) y todo lo de Puerto Escama: `PORT_DECKS` (tablados sobre el mar: se camina, no son agua; `onDeck`), `PORT_AREA` (zona segura, `inPortCity`), `PORT_PLAZA`/`PORT_SPAWN`, `PORT_HOUSES` (en tierra y palafitos), Lonja (`FISH_STALLS`), grúas, farolas, `SHIPYARD`, barcas amarradas; `LIGHTHOUSE`, `WRECK`, `ISLE_PALMS`, `ISLE_MOB_ZONES` y `SEA_FISH` (bancos de costa `sea: 1` y de altura `sea: 2`).
+- El mar es agua como el lago: `inWater` cubre los dos. El límite de la región es el mar (círculo `OCEAN_R`, `clampXZ`). Quien muere en Aldamar reaparece en `PORT_SPAWN`.
+- Cliente: `world/isles.ts` (textura de distancia a la costa que usan el shader del mar —profundidad, espuma, recorte— y el suelo —arena y prado—; puerto, faro con haz, pecio, palmeras instanciadas). El bosque y las rocas del continente están en `TREES`/`ROCKS` (los dibuja `lobby.ts`). `swimFx` y `gatherFx` usan un intermediario de agua (lago o mar según dónde estés) en `main.ts`.
+
+### Capital tropical de Puerto Escama
+- Datos en la sección «---- Capital ----» de `shared/isles.ts` (`PALACE`/`PALACE_COLLIDERS`, `CAPITAL_PLAZA`, `CAPITAL_FOUNTAIN`, `SPICE_MARKET`/`SPICE_STALLS`, `ARBORS`, `CAPITAL_PLANTS`, `GARLAND_POLES`, `PORT_PROPS`, `BEACH_DECOR`, `BEACH_PALMS`, paletas `TROPIC_WALLS`/`TROPIC_ROOFS`); colisiones en el bloque Aldamar de `COLLIDERS`. La muralla está ahora en `PORT_WALL.x = PX-142` (barrio del Almirante al oeste).
+- Cliente: `world/portCity.ts` (casas pastel, casas especiales, muralla, palacio, plazas, mercado, guirnaldas, escollera, balizas, playa) e `world/isleLand.ts` (caminos, colinas, aldea, molino, olivar, viñedo, templo, menhires, atalaya, cipreses), llamados desde `world/isles.ts`.
+- Pasillos reservados (sin obstáculos; los usan los vecinos): Paseo de las Palmeras z ∈ [-4.5, 4.5] de PX-142 a PX-12, calles de las Redes z = ±22, anillo de la Plaza del Ancla, malecón x ∈ [PX, PX+5]. La dársena al este de PX+75 es de los navíos.
+- Vida: `world/isleLife.ts` (gaviotas, pelícanos, loros, flamencos, cangrejos, mariposas, gatos, delfines, ballena, tortugas, bancos de peces y ~19 `Character`: vecinos, pescadores, vendedor, niños y guardias; solo visual) e `world/isleSound.ts` (oleaje, gaviotas, loros, ranas y grillos; `renderTest`).
+
+### Barcos de línea (ships.ts)
+- Decisiones en `docs/adr/004-barcos-de-linea.md`. `shared/ships.ts`: `SHIP_LINES` (La Sirena, norte: Gaviotas, Atolón, Faro; La Estrella del Sur, sur: Tortuga, Naufragio), mismo periodo (`SHIP_PERIOD`) y desfase de medio ciclo; parten del Muelle de Ultramar (T al final del muelle mayor, en `PORT_DECKS`). Embarcaderos de las islas: `ISLE_STOPS`/`STOP_PIERS`/`ISLE_PIERS` en `isles.ts` (`onDeck` los cuenta como tablado).
+- La pose sale solo del tiempo del servidor: `shipPose(línea, ms)` con `ms = tick × TICK_MS` (servidor) o `shipClock(now)` (cliente). Sin mensajes ni entidades nuevas. Las rutas se redondean con `fillet` (radio 24 m); si cambias puntos de paso, pasa `tools/bots/ships-check.ts`.
+- A bordo (`aboardShip`, con la pasarela si está atracado): el servidor (`step`, al principio de cada entidad) lleva al jugador con `carryPoint` y gira su `ry`; tras moverse, `shipConstrain` (palos, toldilla y, navegando, la borda). A bordo no se nada; volando no te lleva.
+- Cliente (`main.ts`): `control()` lleva la predicción, el historial, el destino y `lastSrv`; `reconcile` pasa la posición del servidor al barco de ahora antes de comparar; a los demás se les pasa del barco de `renderTime` al de ahora. `View.deck` sube al personaje a `SHIP.deckY`. Modelo en `models/ships.ts` (velas que se recogen al atracar, tripulación), escena en `world/ships.ts` (embarcaderos, tablón de salidas, estela, campana) y aviso `#shipinfo`. Minimapa: rutas punteadas y barquitos (`setShips`).
+- NPC Nácar (contramaestre) y misión `s_ferry`. Pruebas: `npx tsx tools/bots/ships-check.ts`.
+
+### Barcas
+- `BoatId` (`rowboat`, `sailboat`, `carrack`) son `MountId` con `boat: true` en `MOUNTS`; se guardan en `Ent.mounts` pero no se eligen como montura de tierra (`pickMount` y `mountFor` las ignoran). Casco: `BOAT_BOW`/`BOAT_BEAM`; `boatFits` exige agua en el centro, la proa y los costados (misma regla en servidor y predicción).
+- Mensaje `boat {on}` (R): en el agua o a menos de 6 m de ella sube a la más rápida (el servidor busca un hueco donde quepa mire hacia donde mire); R otra vez baja a tierra cercana (o al agua). En barca: no se nada, no se lucha ni se esquiva, sí se pesca. Snapshot: `boat`.
+- Cliente: `models/boats.ts` (casco procedural, remos y velas animadas), dibujo y estela en el bloque de monturas de `main.ts`.
+
+### Tiendas, cañas y pesca de mar
+- `packages/shared/src/shop.ts`: `SHOPS` por NPC (Tobías: cañas; Quilla: barcas; Rosalba, la Lonja: compra pescado a `buysFish` × precio base, `fishPrice`). Mensajes `shopBuy`/`shopSell` → `shopResult`. Cliente: `ui/shop.ts` (se abre desde el botón del diálogo, `SHOP_LABEL` en `ui/quest.ts`).
+- Cañas (`RODS` en `gather.ts`): cualquiera sirve para pescar (`hasTool`, `bestRod`); las mejores amplían la ventana de la picada, acortan la espera y suben la rareza. Los bancos de altura piden `DEEP_ROD_TIER`. Botín de mar en `SEA_LOOT`.
+- Pruebas: `npx tsx tools/bots/isles-check.ts` (salas del castillo, portales, mar, barcas, tiendas, cañas y pesca de altura).
 
 ## Cosas a tener en cuenta
 

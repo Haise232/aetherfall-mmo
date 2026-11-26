@@ -7,8 +7,78 @@ const ringGeo = new THREE.RingGeometry(0.8, 1, 40).rotateX(-Math.PI / 2);
 const ballGeo = new THREE.IcosahedronGeometry(0.24, 1);
 const mat = (color: number) => new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 
+// ---- Partículas de impacto: dos bolsas fijas de puntos (aditiva para chispas y destellos, normal para salpicaduras y
+// polvo) que se reutilizan en anillo. Nada de geometrías ni luces nuevas por golpe: solo se reescriben atributos.
+const PART_VS = `
+attribute float aSize; attribute float aAlpha; attribute vec3 aColor;
+uniform float uScale; varying vec3 vColor; varying float vAlpha;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = aAlpha > 0.0 ? aSize * uScale / max(0.1, -mv.z) : 0.0;
+  vColor = aColor; vAlpha = aAlpha;
+}`;
+const PART_FS = `
+uniform float uHard; varying vec3 vColor; varying float vAlpha;
+void main() {
+  float d = length(gl_PointCoord - 0.5);
+  float a = smoothstep(0.5, uHard, d) * vAlpha;
+  if (a < 0.01) discard;
+  gl_FragColor = vec4(vColor, a);
+}`;
+interface Pool { pts: THREE.Points; pos: Float32Array; col: Float32Array; size: Float32Array; alpha: Float32Array; vel: Float32Array; life: Float32Array; max: Float32Array; s0: Float32Array; grow: Float32Array; grav: Float32Array; drag: Float32Array; a0: Float32Array; next: number; live: number }
+function makePool(scene: THREE.Scene, n: number, additive: boolean): Pool {
+  const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), size = new Float32Array(n), alpha = new Float32Array(n);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+  g.setAttribute("aColor", new THREE.BufferAttribute(col, 3).setUsage(THREE.DynamicDrawUsage));
+  g.setAttribute("aSize", new THREE.BufferAttribute(size, 1).setUsage(THREE.DynamicDrawUsage));
+  g.setAttribute("aAlpha", new THREE.BufferAttribute(alpha, 1).setUsage(THREE.DynamicDrawUsage));
+  const m = new THREE.ShaderMaterial({ vertexShader: PART_VS, fragmentShader: PART_FS, transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending, uniforms: { uScale: { value: 500 }, uHard: { value: additive ? 0.0 : 0.32 } } });
+  const pts = new THREE.Points(g, m); pts.frustumCulled = false; pts.renderOrder = 9; pts.visible = false; scene.add(pts);
+  return { pts, pos, col, size, alpha, vel: new Float32Array(n * 3), life: new Float32Array(n), max: new Float32Array(n).fill(1), s0: new Float32Array(n), grow: new Float32Array(n), grav: new Float32Array(n), drag: new Float32Array(n), a0: new Float32Array(n), next: 0, live: 0 };
+}
+const tmpC = new THREE.Color();
+
+/** Material de quien recibe el golpe: decide qué salta (chispas, sangre oscura, astillas de hueso, polvo de roca...). */
+export type ImpactKind = "armor" | "beast" | "ichor" | "bone" | "stone" | "scale";
+/** Algo que se anima con `update(dt, ...)`: personaje, criatura o dragón (el parón de impacto escala su dt). */
+export interface Animated { update(dt: number, ...rest: never[]): void }
+interface Knock { obj: THREE.Object3D; dx: number; dz: number; amp: number; t: number; ox: number; oz: number; death: boolean; hold?: () => boolean; tilt?: THREE.Object3D; tiltMax: number; sinkAt: number; depth: number }
+const kAxis = new THREE.Vector3(), kQ = new THREE.Quaternion(), kQ2 = new THREE.Quaternion();
+const frozen = new WeakMap<object, number>(), wrapped = new WeakSet<object>();
+
 export function createFx(scene: THREE.Scene) {
   const items: Item[] = [];
+  const glowPool = makePool(scene, 160, true), dirtPool = makePool(scene, 160, false);
+  /** Emite una partícula. Velocidad en m/s, vida en s, `grow`: cuánto crece el tamaño a lo largo de la vida. */
+  const emit = (p: Pool, x: number, y: number, z: number, vx: number, vy: number, vz: number, color: number, size: number, life: number, o: { grow?: number; grav?: number; drag?: number; alpha?: number } = {}) => {
+    const i = p.next; p.next = (p.next + 1) % p.life.length;
+    p.pos.set([x, y, z], i * 3); p.vel.set([vx, vy, vz], i * 3); tmpC.setHex(color); p.col.set([tmpC.r, tmpC.g, tmpC.b], i * 3);
+    p.s0[i] = size; p.size[i] = size; p.life[i] = 0; p.max[i] = life; p.grow[i] = o.grow ?? 0; p.grav[i] = o.grav ?? 9; p.drag[i] = o.drag ?? 1.5; p.a0[i] = o.alpha ?? 1; p.alpha[i] = p.a0[i]!;
+    p.live = Math.max(p.live, 1); p.pts.visible = true;
+  };
+  const stepPool = (p: Pool, dt: number, scale: number) => {
+    if (!p.pts.visible) return;
+    let live = 0;
+    for (let i = 0; i < p.life.length; i++) {
+      if (p.alpha[i]! <= 0) continue;
+      const l = (p.life[i]! += dt), k = l / p.max[i]!;
+      if (k >= 1) { p.alpha[i] = 0; continue; }
+      live++;
+      const j = i * 3, dr = Math.exp(-p.drag[i]! * dt);
+      p.vel[j] = p.vel[j]! * dr; p.vel[j + 2] = p.vel[j + 2]! * dr; p.vel[j + 1] = p.vel[j + 1]! * dr - p.grav[i]! * dt;
+      p.pos[j] = p.pos[j]! + p.vel[j]! * dt; p.pos[j + 1] = Math.max(0.03, p.pos[j + 1]! + p.vel[j + 1]! * dt); p.pos[j + 2] = p.pos[j + 2]! + p.vel[j + 2]! * dt;
+      if (p.pos[j + 1] === 0.03) { p.vel[j] = p.vel[j]! * 0.5; p.vel[j + 2] = p.vel[j + 2]! * 0.5; p.vel[j + 1] = 0; } // se queda en el suelo
+      p.size[i] = p.s0[i]! * (1 + p.grow[i]! * k);
+      p.alpha[i] = p.a0[i]! * (k < 0.6 ? 1 : 1 - (k - 0.6) / 0.4);
+    }
+    p.live = live; p.pts.visible = live > 0;
+    (p.pts.material as THREE.ShaderMaterial).uniforms.uScale!.value = scale;
+    const g = p.pts.geometry; for (const n of ["position", "aSize", "aAlpha", "aColor"]) (g.getAttribute(n) as THREE.BufferAttribute).needsUpdate = true;
+  };
+  const knocks = new Map<THREE.Object3D, Knock>();
+  const clearKnock = (k: Knock) => { k.obj.position.x -= k.ox; k.obj.position.z -= k.oz; k.ox = k.oz = 0; k.tilt?.quaternion.identity(); knocks.delete(k.obj); };
   /** `delay`: segundos antes de aparecer. `own`: la geometría es solo suya y se libera al terminar. */
   const add = (m: Obj, dur: number, step: Item["step"], delay = 0, own = false) => { m.renderOrder = 8; m.visible = delay <= 0; scene.add(m); items.push({ m, t: -delay, dur, own, step }); step(0, m); };
   const glow = (color: number, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
@@ -22,6 +92,14 @@ export function createFx(scene: THREE.Scene) {
     bolt(from: THREE.Vector3, to: THREE.Vector3, color: number) {
       const m = new THREE.Mesh(ballGeo, mat(color)), a = from.clone(), b = to.clone();
       add(m, Math.min(0.35, 0.08 + a.distanceTo(b) * 0.018), (k, o) => { o.position.lerpVectors(a, b, k); if (k >= 1) api.ring(b.x, b.z, 1.3, color, 0.3, b.y); });
+    },
+    /** Escupitajo o piedra lanzada: bola que vuela en arco de `from` a `to` en `dur` s y salpica al llegar. */
+    lob(from: THREE.Vector3, to: THREE.Vector3, color: number, dur: number, size = 0.7) {
+      const m = new THREE.Mesh(ballGeo, mat(color)), a = from.clone(), b = to.clone(), h = Math.min(2.2, 0.4 + a.distanceTo(b) * 0.15);
+      add(m, dur, (k, o) => {
+        o.position.lerpVectors(a, b, k); o.position.y += Math.sin(Math.PI * k) * h; o.scale.setScalar(size * (1 + Math.sin(k * 30) * 0.08));
+        if (k >= 1) { o.visible = false; for (let i = 0; i < 6; i++) emit(dirtPool, b.x, b.y, b.z, (Math.random() - 0.5) * 3, Math.random() * 2, (Math.random() - 0.5) * 3, color, 0.13, 0.5, { grav: 10 }); }
+      });
     },
     /** Rayo recto de luz entre dos puntos que se afina y desvanece. */
     beam(from: THREE.Vector3, to: THREE.Vector3, color: number, width = 0.16, dur = 0.5, delay = 0) {
@@ -78,7 +156,84 @@ export function createFx(scene: THREE.Scene) {
         }
       }
     },
-    update(dt: number) {
+    /**
+     * Impacto en (x, y, z), a la altura del pecho: destello breve y unas pocas partículas según el material de quien lo
+     * recibe. `dx, dz`: dirección del golpe (de atacante a víctima); `power` 0..1; `magic`: color del hechizo si lo es.
+     */
+    impact(x: number, y: number, z: number, kind: ImpactKind, power: number, dx = 0, dz = 0, magic?: number) {
+      const p = Math.max(0.2, Math.min(1, power)), L = Math.hypot(dx, dz) || 1, ux = dx / L, uz = dz / L;
+      const r = (a: number) => (Math.random() - 0.5) * a;
+      // destello en el punto de impacto: dos puntos grandes aditivos de vida cortísima
+      emit(glowPool, x, y, z, 0, 0, 0, magic ?? 0xfff2d0, 0.4 + p * 0.5, 0.08 + p * 0.04, { grav: 0, grow: 0.5, alpha: 0.8 });
+      emit(glowPool, x, y, z, 0, 0, 0, magic ?? 0xffa050, 0.3 + p * 0.3, 0.13, { grav: 0, grow: 1, alpha: 0.55 });
+      const spray = (pool: Pool, n: number, color: number, sp: number, size: number, life: number, up: number, o: { grow?: number; grav?: number; drag?: number; alpha?: number } = {}) => {
+        for (let i = 0; i < n; i++) {
+          const s = sp * (0.5 + Math.random()), cx = ux + r(1.6), cz = uz + r(1.6);
+          emit(pool, x + r(0.15), y + r(0.2), z + r(0.15), cx * s, up * (0.3 + Math.random()) + r(1), cz * s, color, size * (0.7 + Math.random() * 0.6), life * (0.7 + Math.random() * 0.6), o);
+        }
+      };
+      const n = Math.round(4 + p * 6);
+      if (magic !== undefined) spray(glowPool, n, magic, 3.2, 0.14, 0.4, 2, { grav: 2 });
+      switch (kind) {
+        case "armor": spray(glowPool, n, 0xffd27a, 5.5, 0.09, 0.32, 3, { grav: 12, drag: 0.6 }); break;
+        case "bone": spray(glowPool, Math.ceil(n / 2), 0xffe2a8, 5, 0.08, 0.28, 3, { grav: 12, drag: 0.6 }); spray(dirtPool, n, 0xd9cfb2, 2.6, 0.11, 0.55, 2.5, { grav: 10 }); break;
+        case "stone": spray(glowPool, Math.ceil(n / 3), 0xffd27a, 5, 0.08, 0.25, 3, { grav: 12 }); spray(dirtPool, n, 0x8d877a, 1.2, 0.35, 0.8, 1.2, { grav: -0.3, grow: 1.6, drag: 2.5, alpha: 0.55 }); break;
+        case "ichor": spray(dirtPool, n, 0x4f5d1c, 3, 0.12, 0.6, 2.5, { grav: 11 }); break;
+        case "scale": spray(glowPool, Math.ceil(n / 2), 0xffc070, 5, 0.1, 0.3, 3, { grav: 12 }); spray(dirtPool, Math.ceil(n / 2), 0x3a0f0c, 3, 0.13, 0.6, 2.5, { grav: 11 }); break;
+        default: spray(dirtPool, n, 0x4a0e0e, 3, 0.12, 0.6, 2.5, { grav: 11 }); // bestias: salpicadura oscura
+      }
+    },
+    /** Nube de polvo a ras de suelo (caídas, golpes pesados). */
+    dust(x: number, z: number, radius = 0.8, color = 0x9a8c74, n = 8) {
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + Math.random() * 0.5, s = 0.8 + Math.random() * 0.8;
+        emit(dirtPool, x + Math.cos(a) * radius * 0.4, 0.15, z + Math.sin(a) * radius * 0.4, Math.cos(a) * s * radius, 0.3 + Math.random() * 0.4, Math.sin(a) * s * radius, color, 0.45, 0.9, { grav: -0.2, grow: 1.8, drag: 2.2, alpha: 0.5 });
+      }
+    },
+    /**
+     * Retroceso visual: desplaza `obj` (nodo cuyo x/z nadie más fija; en main.ts el `rot` de la vista) un poco en la
+     * dirección (dx, dz) y lo devuelve. Con `death`: se desliza y se queda, inclina `tilt` hacia esa dirección y, desde
+     * `sinkAt` s, lo hunde `depth` m (sumado a la altura que fija main.ts cada fotograma), mientras `hold()` sea cierto.
+     */
+    knock(obj: THREE.Object3D, dx: number, dz: number, amp: number, o: { death?: boolean; hold?: () => boolean; tilt?: THREE.Object3D; tiltMax?: number; sinkAt?: number; depth?: number } = {}) {
+      const prev = knocks.get(obj); if (prev) { if (prev.death && !o.death) return; clearKnock(prev); }
+      const L = Math.hypot(dx, dz); if (L < 1e-4) { dx = 0; dz = 1; } else { dx /= L; dz /= L; }
+      knocks.set(obj, { obj, dx, dz, amp, t: 0, ox: 0, oz: 0, death: !!o.death, hold: o.hold, tilt: o.tilt, tiltMax: o.tiltMax ?? 0.3, sinkAt: o.sinkAt ?? Infinity, depth: o.depth ?? 1 });
+    },
+    /** Parón de impacto: durante `sec` s el `update` de `target` avanza casi nada (solo su animación; ni el juego ni la red). */
+    freeze(target: Animated | undefined, sec: number) {
+      if (!target) return;
+      if (!wrapped.has(target)) {
+        wrapped.add(target);
+        const orig = target.update.bind(target) as (dt: number, ...rest: never[]) => void;
+        target.update = (dt: number, ...rest: never[]) => orig((frozen.get(target) ?? 0) > performance.now() ? dt * 0.06 : dt, ...rest);
+      }
+      frozen.set(target, Math.max(frozen.get(target) ?? 0, performance.now() + sec * 1000));
+    },
+    update(dt: number, viewH = innerHeight * Math.min(devicePixelRatio, 2)) {
+      const scale = viewH / 1.05; // px por metro a 1 m de distancia (fov ~55°)
+      stepPool(glowPool, dt, scale); stepPool(dirtPool, dt, scale);
+      for (const k of knocks.values()) {
+        k.t += dt;
+        k.obj.position.x -= k.ox; k.obj.position.z -= k.oz;
+        let d: number;
+        if (k.death) {
+          if (k.hold && !k.hold()) { k.ox = k.oz = 0; clearKnock(k); continue; }
+          const u = Math.min(1, k.t / 0.45); d = k.amp * (1 - (1 - u) * (1 - u) * (1 - u)); // se desliza y frena
+          if (k.tilt) { // se vence hacia donde lo empujó el golpe (eje = arriba × dirección, pasado al marco del padre)
+            const parent = k.tilt.parent; kAxis.set(k.dz, 0, -k.dx);
+            if (parent) { parent.getWorldQuaternion(kQ2).invert(); kAxis.applyQuaternion(kQ2); }
+            const e = Math.min(1, k.t / 0.5), a = k.tiltMax * (e < 1 ? Math.sin(e * Math.PI * 0.5) * (1 + 0.15 * Math.sin(e * Math.PI)) : 1);
+            k.tilt.quaternion.copy(kQ.setFromAxisAngle(kAxis.normalize(), a));
+          }
+          if (k.t > k.sinkAt) { const s = Math.min(1, (k.t - k.sinkAt) / 0.9); k.obj.position.y -= k.depth * s * s; }
+        } else {
+          const u = k.t / 0.3; if (u >= 1) { k.ox = k.oz = 0; knocks.delete(k.obj); continue; }
+          d = k.amp * (u < 0.2 ? Math.sin((u / 0.2) * Math.PI * 0.5) : (1 + Math.cos(((u - 0.2) / 0.8) * Math.PI)) / 2);
+        }
+        k.ox = k.dx * d; k.oz = k.dz * d;
+        k.obj.position.x += k.ox; k.obj.position.z += k.oz;
+      }
       for (let i = items.length - 1; i >= 0; i--) {
         const it = items[i]!; it.t += dt;
         if (it.t < 0) continue;

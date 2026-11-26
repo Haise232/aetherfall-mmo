@@ -147,13 +147,14 @@ export function createNpcs(scene: THREE.Scene) {
       return best;
     },
     distanceTo(id: string, me: THREE.Vector3) { const n = byId.get(id); return n ? Math.hypot(me.x - n.position.x, me.z - n.position.z) : Infinity; },
-    update(dt: number, t: number, me: THREE.Vector3 | null, marks: Record<string, NpcMark>, goalId?: string) {
+    /** `goal`: adónde guía la flecha del suelo (un NPC o un sitio; con `r`, se apaga al entrar en la zona). */
+    update(dt: number, t: number, me: THREE.Vector3 | null, marks: Record<string, NpcMark>, goal?: { x: number; z: number; r?: number; npc?: string }) {
       for (const [id, n] of byId) n.update(dt, t, me, marks[id] ?? null);
-      const goal = goalId ? byId.get(goalId) : undefined;
-      const gd = goal && me ? Math.hypot(me.x - goal.position.x, me.z - goal.position.z) : Infinity;
-      arrow.visible = !!goal && !!me && gd > 9;
+      const np = goal?.npc ? byId.get(goal.npc)?.position : undefined, gx = np?.x ?? goal?.x ?? 0, gz = np?.z ?? goal?.z ?? 0;
+      const gd = goal && me ? Math.hypot(me.x - gx, me.z - gz) : Infinity;
+      arrow.visible = !!goal && !!me && gd > Math.max(9, (goal.r ?? 0) * 0.8);
       if (arrow.visible && goal && me) {
-        const a = Math.atan2(goal.position.x - me.x, goal.position.z - me.z), r = 2.3 + Math.sin(t * 4) * 0.15;
+        const a = Math.atan2(gx - me.x, gz - me.z), r = 2.3 + Math.sin(t * 4) * 0.15;
         arrow.position.set(me.x + Math.sin(a) * r, me.y + 0.16, me.z + Math.cos(a) * r);
         arrow.rotation.y = a;
         (arrow.material as THREE.MeshBasicMaterial).opacity = 0.75 + Math.sin(t * 4) * 0.2;

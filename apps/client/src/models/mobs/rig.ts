@@ -37,7 +37,7 @@ export class RigMob implements MobModel {
   protected actions = new Map<string, THREE.AnimationAction>();
   protected mats: THREE.MeshStandardMaterial[] = [];
   protected dead = false;
-  private current = ""; private oneShot = ""; private flashT = 0; private pendingAttack = false;
+  private current = ""; private oneShot = ""; private flashT = 0; private flashHex = 0xffffff; private pendingAttack = false;
 
   constructor(protected cfg: RigCfg) {
     this.height = cfg.height; this.ring = cfg.ring;
@@ -93,7 +93,7 @@ export class RigMob implements MobModel {
     this.oneShot = clip; this.play(clip, 0.1, true, ts); this.onAttack();
   }
   hurt(strong = false) {
-    this.flashT = 1;
+    this.flashT = strong ? 1.25 : 1; this.flashHex = strong ? 0xffffff : 0xff4a32;
     if (this.dead || !this.mixer || (this.oneShot && !strong)) return;
     const h = this.cfg.clips.hurt, clip = h[(Math.random() * h.length) | 0]!;
     if (this.oneShot === clip) return;
@@ -110,7 +110,7 @@ export class RigMob implements MobModel {
     if (!this.mixer) return;
     if (this.flashT > 0) {
       this.flashT = Math.max(0, this.flashT - dt * 6);
-      for (const m of this.mats) { m.emissive.setHex(this.flashT > 0 ? 0xffffff : this.baseEmissive(m)); m.emissiveIntensity = this.flashT > 0 ? this.flashT * 0.7 : this.baseIntensity(m); }
+      for (const m of this.mats) { m.emissive.setHex(this.flashT > 0 ? this.flashHex : this.baseEmissive(m)); m.emissiveIntensity = this.flashT > 0 ? Math.min(1, this.flashT) * 0.75 : this.baseIntensity(m); }
     }
     const c = this.cfg.clips;
     if (this.dead) this.play(c.death, 0.12, this.current !== c.death, 1);

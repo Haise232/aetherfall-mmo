@@ -3,7 +3,7 @@
 // `districtAt` (qué barrio es un punto) está en world.ts porque necesita sus medidas.
 
 // ---- Barrios ----
-export type DistrictId = "plaza" | "castle" | "cathedral" | "guild" | "old" | "anvil" | "fields";
+export type DistrictId = "plaza" | "castle" | "cathedral" | "guild" | "old" | "anvil" | "fields" | "highlands" | "deepforge" | "port" | "isles";
 export interface DistrictDef {
   id: DistrictId; name: string;
   /** Color heráldico del barrio (estandartes, rótulo al entrar). */
@@ -24,6 +24,10 @@ export const DISTRICTS: Record<DistrictId, DistrictDef> = {
   anvil: { id: "anvil", name: "Barrio del Yunque", color: 0x4f8a4c,
     walls: [0xa7a194, 0xb6ae9c, 0x9d978a, 0xc2bbab], roofs: [0x4a4f57, 0x3a3f46, 0x5a5f66, 0x6b4a2e], blurb: "Herreros, canteros y el Banco Real" },
   fields: { id: "fields", name: "Campos de Valdoria", color: 0x6b8a3a, walls: [0xd9ccb0], roofs: [0xa4472f], blurb: "Fuera de la muralla" },
+  highlands: { id: "highlands", name: "Cumbres de Hierro", color: 0x8a7a5a, walls: [0x8a7f70], roofs: [0x4a4f57], blurb: "Pinos, roca y el camino a la Bocamina" },
+  deepforge: { id: "deepforge", name: "Forjahonda", color: 0xd8742a, walls: [0x8a7f70], roofs: [0x4a4f57], blurb: "La capital minera, bajo tierra" },
+  port: { id: "port", name: "Puerto Escama", color: 0x2f8fb0, walls: [0xf0ece2], roofs: [0x2f6f8f], blurb: "La ciudad que vive del mar" },
+  isles: { id: "isles", name: "Mar de Aldamar", color: 0x3a9a8a, walls: [0xf0ece2], roofs: [0x2f6f8f], blurb: "Islas, arrecifes y bancos de peces" },
 };
 // ---- Parques ----
 export type ParkFeature = "pond" | "gazebo" | "oldtree" | "fountain";
