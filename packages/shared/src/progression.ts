@@ -1,7 +1,7 @@
 // Progresión de habilidades y de clases: puntos por nivel, rangos de cada habilidad, habilidad definitiva y títulos de clase.
 // Reglas puras compartidas por cliente (ventana de habilidades, barra, predicción) y servidor (lo único que manda).
 import type { ClassId, LookSel, SkillDef } from "./classes";
-import { classOf, styleOf } from "./classes";
+import { CLASSES, classOf, styleOf } from "./classes";
 
 /** Rango máximo de las habilidades normales (1..3) y de la definitiva (4). */
 export const MAX_RANK = 5, ULT_MAX_RANK = 3;
@@ -171,3 +171,15 @@ export const CLASS_RANK_BONUS = 0.05;
 export const classRank = (level: number) => CLASS_RANK_LEVELS.filter(l => level >= l).length - 1;
 export const classTitle = (cls: ClassId, level: number) => CLASS_TITLES[cls]?.[classRank(level)] ?? "";
 export const classRankMult = (level: number) => 1 + CLASS_RANK_BONUS * classRank(level);
+
+// ---- Cuentas de administrador: personaje al máximo (lo aplica el servidor al entrar y al cambiar de forma) ----
+/** Nivel del personaje y del oficio de un administrador. */
+export const ADMIN_LEVEL = 50, ADMIN_JOB_LEVEL = 50, ADMIN_COINS = 1_000_000;
+/** Formas por las que pasa un administrador con Ñ: cada clase (estilo 0) y cada forma con título propio (bendecidas y escuelas). */
+export const ADMIN_FORMS: [ClassId, number][] = CLASSES.flatMap(c => [[c.id, 0] as [ClassId, number], ...c.styles.flatMap((s, i) => (s.title ? [[c.id, i] as [ClassId, number]] : []))]);
+/** Todas las habilidades de un aspecto a su rango máximo, conservando qué opción está elegida en cada casilla. */
+export function maxedSkills(look: LookSel | undefined, pick: number[] = [0, 0, 0]): SkillState {
+  const st: SkillState = { ranks: {}, pick: [...pick] };
+  for (let slot = 0; slot < SKILL_SLOTS; slot++) skillOptions(look, slot).forEach((_, opt) => { st.ranks[skillKey(slot, opt)] = maxRankOf(slot); });
+  return st;
+}

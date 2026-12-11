@@ -1,5 +1,5 @@
 import {
-  BUFFS, EMOTES, WORLD_EVENTS, START_SKILLS, equippedSkills, skillKey, skillOptions, canRankUp, freePoints, validSkills, SKILL_SLOTS, type SkillState, RARITIES, baseItem, rollRichness, FLY, GATHER, REST_AFTER_HIT, REST_REGEN, SEATS, SEAT_RANGE, TOWNSFOLK_SEATS, GATHER_NODES, GATHER_TOOL, FISHING, fishBiteDelay, RHYTHM, hasRhythm, rhythmAt, GATHER_RARE_XP, GATHER_XP, ITEMS, RARE_GATHER, gatherOfJob, gatherTime, rollGather, MOB, MOB_IDS, MOB_SPAWN_POINTS, mobOf, type MobId, NPCS, PLAYER, QUESTS, SPAWN_POINT, TALK_RANGE, TICK_MS, blessedLook, classOf, clampXZ, clampFlyY, DEEP_SPAWN, HIGHLANDS_X, DEEP_REGION_X, inIslesRegion, PORT_SPAWN, gateAt, TRAVEL_COOLDOWN, type TravelGate, isBoat, type BoatId, BOAT_BOW, BOAT_BEAM, boatFits, SHOPS, SHOP_RANGE, fishPrice, RODS, bestRod, hasTool, DEEP_ROD_TIER, dist, inSafeZone, jobOf, jobXpForNext, npcOf, playerStats, questOf, resumeMain, questLock, questDone, turnInOf, offersOf, MAX_SIDE_QUESTS, type QuestDef, resolveCollisions, skillsOf, MOUNTS, mountOf, SWIM, inWater, LAKE, MARKET_RANGE, DRAGON, DRAGON_LAIR, type MountId, MARKET_RATE_MS, isTradable, passiveOf, stepMover, validLook, xpForNext, VIEW_RADIUS,
+  ADMIN_LEVEL, ADMIN_JOB_LEVEL, ADMIN_COINS, ADMIN_FORMS, maxedSkills, styleOf, BUFFS, EMOTES, WORLD_EVENTS, START_SKILLS, equippedSkills, skillKey, skillOptions, canRankUp, freePoints, validSkills, SKILL_SLOTS, type SkillState, RARITIES, baseItem, rollRichness, FLY, GATHER, REST_AFTER_HIT, REST_REGEN, SEATS, SEAT_RANGE, TOWNSFOLK_SEATS, GATHER_NODES, GATHER_TOOL, FISHING, fishBiteDelay, RHYTHM, hasRhythm, rhythmAt, GATHER_RARE_XP, GATHER_XP, ITEMS, RARE_GATHER, gatherOfJob, gatherTime, rollGather, MOB, MOB_IDS, MOB_SPAWN_POINTS, mobOf, type MobId, NPCS, PLAYER, QUESTS, SPAWN_POINT, TALK_RANGE, TICK_MS, blessedLook, classOf, clampXZ, clampFlyY, DEEP_SPAWN, HIGHLANDS_X, DEEP_REGION_X, inIslesRegion, PORT_SPAWN, gateAt, TRAVEL_COOLDOWN, type TravelGate, isBoat, type BoatId, BOAT_BOW, BOAT_BEAM, boatFits, SHOPS, SHOP_RANGE, fishPrice, RODS, bestRod, hasTool, DEEP_ROD_TIER, dist, inSafeZone, jobOf, jobXpForNext, npcOf, playerStats, questOf, resumeMain, questLock, questDone, turnInOf, offersOf, MAX_SIDE_QUESTS, type QuestDef, resolveCollisions, skillsOf, MOUNTS, mountOf, SWIM, inWater, LAKE, MARKET_RANGE, DRAGON, DRAGON_LAIR, type MountId, MARKET_RATE_MS, isTradable, passiveOf, stepMover, validLook, xpForNext, VIEW_RADIUS,
   DODGE, COMBO, dodgeStep, inTeleZone, type MobDef, type TeleZone,
   ARCANE_BONUS, BURN, CHAIN, SLOW, FX_BURN, FX_SLOW, burnTickDmg, chainTargets, elementOf, type ElementId,
   castTime, epicOf, epicRadius,
@@ -409,6 +409,18 @@ export class Zone {
     if (p.look) this.enter(p);
     else this.send(p.id, { t: "needLook", name }); // personaje nuevo (o anterior a las clases): falta elegir
   }
+  private isAdmin(p: Ent) { return !!p.acc && p.acc.role === "admin" && !p.acc.mustChange; }
+  /** Administrador: personaje al máximo (nivel, habilidades, oficio, monturas, barcas, herramientas, cañas y besantes). */
+  private adminMax(p: Ent) {
+    if (!this.isAdmin(p)) return;
+    if (p.level < ADMIN_LEVEL) { p.level = ADMIN_LEVEL; p.xp = 0; }
+    p.skills = maxedSkills(p.look, p.skills.pick);
+    if (p.job) p.jobLevel = Math.max(p.jobLevel, ADMIN_JOB_LEVEL);
+    p.mounts = Object.keys(MOUNTS) as MountId[];
+    if (p.mountSel === null) p.mountSel = "dragon";
+    for (const t of ["leviathan_rod", "pickaxe", "sickle", "skinning_knife"]) if (!p.inv[t]) this.addItem(p, t, 1);
+    p.coins = Math.max(p.coins, ADMIN_COINS);
+  }
   private enter(p: Ent) {
     if (p.account !== null) { // otra cuenta pudo crear este nombre mientras elegías la clase
       const o = this.store.charOwner(p.name);
@@ -418,6 +430,7 @@ export class Zone {
     const fresh = this.store.load(p.name);
     if (fresh) { p.coins = fresh.coins ?? 0; p.inv = fresh.inv; }
     p.persistent = true;
+    this.adminMax(p);
     this.applyStats(p, true);
     this.save(p);
     this.send(p.id, { t: "joined", name: p.name });
@@ -600,7 +613,20 @@ export class Zone {
         if (!look) return;
         if (p.look?.[0] !== look[0]) { p.skills = START_SKILLS(); this.note(p, "Nueva clase: tus puntos de habilidad vuelven a estar libres (K)."); } // otra clase, otras habilidades
         p.look = look;
+        this.adminMax(p);
         this.applyStats(p, true);
+        this.sendInv(p); this.save(p);
+        break;
+      }
+      case "adminForm": { // Ñ: el administrador pasa a la siguiente clase o forma, en cualquier sitio
+        if (!p.persistent || p.dead || !this.isAdmin(p) || !p.look) return;
+        const cur = ADMIN_FORMS.findIndex(([c, st]) => c === p.look![0] && st === p.look![1]);
+        const [cls, style] = ADMIN_FORMS[(cur + 1) % ADMIN_FORMS.length]!;
+        p.look = [cls, style, p.look[2]];
+        p.skills = maxedSkills(p.look);
+        this.adminMax(p);
+        this.applyStats(p, true);
+        this.note(p, `Forma: ${styleOf(p.look)?.title ?? classOf(cls)?.name ?? cls}.`);
         this.sendInv(p); this.save(p);
         break;
       }
@@ -630,6 +656,7 @@ export class Zone {
         if (!p.persistent) return;
         if (this.tick - p.lastHit < REST_AFTER_HIT / DT) { this.note(p, "No puedes reorganizar tus habilidades en pleno combate."); return; }
         p.skills = START_SKILLS();
+        this.adminMax(p);
         this.note(p, "Has recuperado todos tus puntos de habilidad.");
         this.sendInv(p); this.save(p);
         break;

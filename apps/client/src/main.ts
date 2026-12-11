@@ -1053,6 +1053,7 @@ addEventListener("keydown", ev => {
   if (ev.code === "KeyR" && !ev.repeat) pressR();
   if (ev.code === "KeyE" && !ev.repeat) interact();
   if (ev.code === "KeyF" && !ev.repeat) pray();
+  if (ev.key.toLowerCase() === "ñ" && !ev.repeat && joined && account?.admin) send({ t: "adminForm" }); // administrador: siguiente clase o forma
   if (!ev.repeat && /^(Digit|Numpad)[1234]$/.test(ev.code)) castSkill(Number(ev.code.slice(-1)) - 1);
   if (ev.code.startsWith("Arrow")) ev.preventDefault();
   keys.add(ev.code);

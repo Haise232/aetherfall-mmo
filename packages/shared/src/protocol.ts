@@ -74,6 +74,7 @@ export type ClientMsg =
   | { t: "sit"; seat: number } // sentarse en un asiento de SEATS (cualquier movimiento te levanta)
   | { t: "skillUp"; slot: number; opt: number } // aprender o mejorar la opción `opt` de la casilla `slot` (0..3; la definitiva es la 3, opción 0)
   | { t: "skillPick"; slot: number; opt: number } // equipar en la casilla `slot` (0..2) una habilidad ya aprendida
+  | { t: "adminForm" } // administrador (Ñ): siguiente clase o forma, todo al máximo
   | { t: "skillReset" } // recuperar todos los puntos (fuera de combate)
   // casa de subastas (todos exigen estar a MARKET_RANGE del subastador; el servidor recalcula todo)
   | { t: "mkOpen" } // abrir la ventana: el servidor responde con mkState (y entrega lo comprado pendiente)

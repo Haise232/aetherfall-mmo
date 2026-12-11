@@ -75,6 +75,11 @@ Luego abre `http://localhost:8787`.
 - Primer arranque del servidor real: crea `admin` con `ADMIN_PASSWORD` o, si no hay, `admin` (obliga a cambiarla al entrar). `ADMIN_RESET=1` la restablece. Los administradores entran directos al panel.
 - Panel: solicitudes (aceptar/rechazar), cuentas (contraseña temporal nueva, bloquear), conectados (expulsar → mensaje `kicked`), eventos del mundo (`WORLD_EVENTS`: `xp2`, `gather2`, `wolfmoon`, con duración; mensaje `world`) y avisos (evento `announce`). Mensajes `admin` con `AdminOp`; el servidor comprueba rol y que la contraseña ya no sea temporal.
 
+### Modo administrador (personaje al máximo)
+- Las cuentas con `role: "admin"` (y sin contraseña temporal) juegan con todo al máximo: `adminMax` en `zone.ts` al entrar, al cambiar de clase y al reiniciar habilidades (nivel `ADMIN_LEVEL`, todas las habilidades con `maxedSkills`, oficio `ADMIN_JOB_LEVEL`, todas las monturas y barcas, caña del Leviatán y herramientas, `ADMIN_COINS`; constantes en `shared/progression.ts`).
+- Ñ (cliente, solo si `account.admin`) manda `adminForm`: pasa a la siguiente de `ADMIN_FORMS` (cada clase y cada estilo con `title`: bendecidas y escuelas de mago) en cualquier sitio, conservando el tono.
+- Pruebas: `npx tsx tools/bots/admin-check.ts`.
+
 ### Progresión de habilidades y de clase
 - `shared/progression.ts`: casillas 1–3 con tres opciones cada una (`skillOptions`: la de la clase o forma bendecida y dos de `ALT_SKILLS`, que se desbloquean a nivel 3 y 8 con un punto) y la definitiva (4) de `ULTIMATES`, a nivel `ULT_LEVEL`. Estado `SkillState` (`ranks` por clave `s{casilla}o{opción}` / `u`, y `pick` de cada casilla); usa `equippedSkills` para lo que se lanza y `rankedSkill` para aplicar el rango.
 - Un punto por nivel (`freePoints`); `canRankUp` valida. Mensajes `skillUp {slot,opt}`, `skillPick {slot,opt}` (cambiar cuesta 2 s de recarga) y `skillReset` (fuera de combate). El evento `cast` lleva la clave `k`. Cambiar de clase devuelve los puntos. Se guarda en `InvState.skills` y en la columna `skill_ranks` (JSON; `validSkills` acepta el formato antiguo).
