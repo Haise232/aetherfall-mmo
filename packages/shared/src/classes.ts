@@ -6,11 +6,13 @@
 // Cualquier habilidad puede además curar (`heal`: fracción de tu vida máxima).
 // Cada habilidad tiene un elemento (`element`, ver elements.ts): decide sus efectos extra y cómo se ve.
 import type { ElementId } from "./elements";
-export type BuffId = "guard" | "rage" | "aegis";
-export const BUFFS: Record<BuffId, { name: string; taken: number; dealt: number }> = {
+export type BuffId = "guard" | "rage" | "aegis" | "tension";
+/** taken/dealt: multiplicadores del daño recibido y hecho · speed: de la velocidad a pie. */
+export const BUFFS: Record<BuffId, { name: string; taken: number; dealt: number; speed?: number }> = {
   guard: { name: "En guardia", taken: 0.4, dealt: 1 }, // recibes el 40 % del daño
   rage: { name: "Furia", taken: 1, dealt: 1.5 }, // haces un 50 % más de daño
   aegis: { name: "Égida sagrada", taken: 0.3, dealt: 1.2 }, // recibes el 30 % del daño y pegas un 20 % más
+  tension: { name: "Subida de tensión", taken: 0.7, dealt: 1, speed: 1.25 }, // electrizado: 30 % menos de daño y 25 % más rápido
 };
 export interface SkillDef {
   name: string; desc: string; cd: number; // enfriamiento en segundos
@@ -20,11 +22,15 @@ export interface SkillDef {
   mult?: number; // multiplicador sobre tu daño
   stun?: number; // segundos que deja aturdido (solo afecta a criaturas)
   buff?: BuffId; dur?: number;
-  heal?: number; // fracción de la vida máxima que te cura al lanzarla
+  heal?: number; // fracción de la vida máxima que te cura al lanzarla (con `radius` en heal/buff: también a los jugadores cercanos)
+  chain?: number; // rayo: saltos de la cadena (sin él, los de CHAIN)
   anim: string; // animación del modelo
   element?: ElementId; // fuego, escarcha, rayo, arcano, luz, sombra o físico (sin él: físico)
-  vfx?: "slam"; // solo presentación: golpe contra el suelo (onda de choque) en vez de tajo en remolino
+  /** Solo presentación (y, para las definitivas épicas, su conjuro: ver epic.ts). slam: golpe contra el suelo en vez de tajo en remolino. */
+  vfx?: SkillVfx;
 }
+export type SkillVfx = "slam" | "flame" | "tornado" | "wisp" | "ice" | "frost" | "thunder" | "chain" | "tension" | "water" | "wave"
+  | "purgatory" | "blizzard" | "ecatombe" | "deluge" | "creation";
 export type ClassId = "knight" | "barbarian" | "mage" | "rogue";
 // Pasiva: siempre activa, la aplica el servidor. Cada clase (y cada forma bendecida) tiene la suya.
 export interface PassiveDef {
@@ -38,6 +44,7 @@ export interface PassiveDef {
   speed?: number; // multiplicador de velocidad a pie
   regen?: number; // fracción de vida máxima por segundo
   lifesteal?: number; // fracción del daño hecho que te cura
+  burn?: number; burnSec?: number; // tu fuego quema `burn` del golpe por segundo durante `burnSec` s (sin ellos: BURN)
 }
 // Monturas (tecla R). Solo la escoba vuela; las demás corren por el suelo y chocan con los muros como a pie.
 export type MountId = "broom" | "horse" | "warhorse" | "goat" | "panther" | "dragon" | BoatId;
@@ -66,7 +73,9 @@ export interface StyleDef {
   hidden?: boolean; // no se muestra en la creación inicial
   tint?: number; // tinte opcional del modelo
   // --- formas bendecidas por la diosa: son casi una clase propia ---
-  title?: string; // nombre de clase que se muestra
+  title?: string; // nombre de clase que se muestra (también elige la definitiva: ULTIMATES[title])
+  element?: ElementId; // escuela de magia (magos elementales)
+  desc?: string; // descripción en la creación de personaje
   color?: number; // color de sus efectos y de la barra de habilidades
   glow?: number; // resplandor suave propio del modelo
   palette?: Record<number, number>; // recoloreado de la textura: casilla del atlas (fila*8+columna) -> color
@@ -142,6 +151,43 @@ export const CLASSES: ClassDef[] = [
           { name: "Lanza de luz", desc: "Un rayo de luz atraviesa al objetivo desde muy lejos.", cd: 4, kind: "strike", range: 16, mult: 2.2, anim: "Spellcast_Shoot", element: "light" },
           { name: "Sol naciente", desc: "Un estallido cegador daña y deslumbra 2 s a los enemigos cercanos.", cd: 12, kind: "aoe", radius: 7, mult: 1.5, stun: 2, anim: "Spellcast_Raise", element: "light" },
           { name: "Plegaria sanadora", desc: "La diosa te devuelve un 35 % de tu vida.", cd: 16, kind: "heal", heal: 0.35, anim: "Spellcast_Long", element: "light" },
+        ],
+      },
+      // ---- escuelas elementales (después de la forma bendecida: los índices guardados no cambian) ----
+      {
+        name: "Escuela de Fuego", title: "Mago de Fuego", kind: "Mage", element: "fire", desc: "Escuela de fuego: llamas que prenden, torbellinos y un purgatorio que arrasa.", show: ["Mage_Hat", "Mage_Cape"], color: 0xd95a2b, tint: 0xffd8c0,
+        passive: { name: "Pira viva", desc: "Tus hechizos se recargan un 20 % más rápido y tus llamas prenden: los enemigos pierden un 10 % del golpe por segundo durante 5 s.", cdMult: 0.8, burn: 0.1, burnSec: 5 },
+        skills: [
+          { name: "Lanzar llama", desc: "Lanzas una lengua de fuego que golpea desde lejos y prende al objetivo.", cd: 5, kind: "strike", range: 13, mult: 1.7, anim: "Spellcast_Shoot", element: "fire", vfx: "flame" },
+          { name: "Torbellino de fuego", desc: "Un torbellino de llamas arrastra hacia ti a las criaturas cercanas, las quema y las aturde brevemente.", cd: 10, kind: "aoe", radius: 5.5, mult: 1.4, stun: 0.8, anim: "Spellcast_Raise", element: "fire", vfx: "tornado" },
+          { name: "Fuego fatuo", desc: "Un fuego fatuo te cura a ti y a los aliados cercanos un 28 %.", cd: 16, kind: "heal", heal: 0.28, radius: 8, anim: "Spellcast_Long", element: "fire", vfx: "wisp" },
+        ],
+      },
+      {
+        name: "Escuela de Hielo", title: "Mago de Hielo", kind: "Mage", element: "frost", desc: "Escuela de escarcha: hielo que congela, frena y protege.", show: ["Mage_Hat", "Mage_Cape"], color: 0x6fb7e8, tint: 0xcfe8ff,
+        passive: { name: "Sangre helada", desc: "Tus hechizos se recargan un 25 % más rápido.", cdMult: 0.75 },
+        skills: [
+          { name: "Lanza de hielo", desc: "Una lanza de hielo atraviesa al objetivo desde muy lejos y lo congela un instante.", cd: 6, kind: "strike", range: 14, mult: 1.7, stun: 1.4, anim: "Spellcast_Shoot", element: "frost", vfx: "ice" },
+          { name: "Nova de escarcha", desc: "Una explosión de hielo daña y congela a los enemigos cercanos.", cd: 12, kind: "aoe", radius: 6, mult: 1.2, stun: 2.5, anim: "Spellcast_Raise", element: "frost", vfx: "frost" },
+          { name: "Refugio glacial", desc: "Un manto de hielo reduce el daño que recibes durante 5 s.", cd: 16, kind: "buff", buff: "guard", dur: 5, anim: "Spellcast_Long", element: "frost", vfx: "ice" },
+        ],
+      },
+      {
+        name: "Escuela de Rayo", title: "Mago de Rayo", kind: "Mage", element: "lightning", desc: "Escuela de tormenta: rayos rectos, rebotes eléctricos y una ecatombe desde las nubes.", show: ["Mage_Hat", "Mage_Cape"], color: 0xd9c65a, tint: 0xfff6c8,
+        passive: { name: "Pulso eléctrico", desc: "Tus hechizos se recargan un 30 % más rápido.", cdMult: 0.7 },
+        skills: [
+          { name: "Trueno", desc: "Lanzas un rayo recto que golpea al objetivo desde lejos.", cd: 5, kind: "strike", range: 14, mult: 1.8, chain: 0, anim: "Spellcast_Shoot", element: "lightning", vfx: "thunder" },
+          { name: "Zap", desc: "Un rayo rebota entre los enemigos cercanos haciendo daño a cada uno.", cd: 9, kind: "strike", range: 12, mult: 1.4, chain: 2, anim: "Spellcast_Shoot", element: "lightning", vfx: "chain" },
+          { name: "Subida de tensión", desc: "Te electrizas durante 8 s: corres un 25 % más rápido, recibes un 30 % menos de daño y recuperas un 25 % de vida.", cd: 16, kind: "buff", buff: "tension", dur: 8, heal: 0.25, anim: "Spellcast_Long", element: "lightning", vfx: "tension" },
+        ],
+      },
+      {
+        name: "Escuela de Agua", title: "Mago de Agua", kind: "Mage", element: "water", desc: "Escuela de las olas: chorros, mareas y bendiciones que curan.", show: ["Mage_Hat", "Mage_Cape"], color: 0x3c8fc4, tint: 0xcfefff,
+        passive: { name: "Marea viva", desc: "Tus hechizos se recargan un 25 % más rápido.", cdMult: 0.75 },
+        skills: [
+          { name: "Chorro de agua", desc: "Un chorro a presión golpea desde lejos y desestabiliza al objetivo.", cd: 6, kind: "strike", range: 13, mult: 1.6, stun: 0.6, anim: "Spellcast_Shoot", element: "water", vfx: "water" },
+          { name: "Marea", desc: "Una ola arrasa a los enemigos cercanos y los ralentiza.", cd: 11, kind: "aoe", radius: 6.5, mult: 1.2, stun: 1, anim: "Spellcast_Raise", element: "water", vfx: "wave" },
+          { name: "Bendición de las olas", desc: "El agua bendita cura un 26 % a ti y a los aliados cercanos.", cd: 16, kind: "heal", heal: 0.26, radius: 7, anim: "Spellcast_Long", element: "water", vfx: "wisp" },
         ],
       },
     ],

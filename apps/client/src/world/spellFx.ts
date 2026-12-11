@@ -34,8 +34,8 @@ void main() {
   float core = smoothstep(0.25, 0.0, d) * uHot; // núcleo más claro (fuego y chispas)
   gl_FragColor = vec4(mix(vColor, vec3(1.0, 0.97, 0.9), core), a);
 }`;
-interface Emit { grav?: number; drag?: number; grow?: number; alpha?: number; fadeIn?: number }
-class Pool {
+export interface Emit { grav?: number; drag?: number; grow?: number; alpha?: number; fadeIn?: number }
+export class Pool {
   readonly pts: THREE.Points;
   private pos: Float32Array; private colr: Float32Array; private size: Float32Array; private alpha: Float32Array;
   private vel: Float32Array; private life: Float32Array; private max: Float32Array; private s0: Float32Array;
@@ -334,6 +334,13 @@ export function createSpellFx(scene: THREE.Scene, camera: THREE.Camera) {
         ground(M.wave, p.x, p.z, 1.3 * pw, 0x7f9cff, 0xffffff, 0.3);
         break;
       }
+      case "water": { // salpicadura: gotas que saltan, espuma y una onda en el suelo
+        flash(p, 2.2 * pw, 0x3c8fc4, 0xe6f6ff, 0.2);
+        ground(M.wave, p.x, p.z, 2 * pw, 0x3c8fc4, 0xbfe5ff, 0.6);
+        for (let i = 0; i < 26 * pw; i++) glow.emit(p.x + rnd(0.3), p.y + rnd(0.3), p.z + rnd(0.3), rnd(7), 2 + Math.random() * 5, rnd(7), Math.random() < 0.5 ? 0xbfe5ff : 0x5aa8e0, 0.08 + Math.random() * 0.08, 0.5 + Math.random() * 0.4, { grav: 16, drag: 0.8 });
+        for (let i = 0; i < 6 * pw; i++) smoke.emit(p.x + rnd(0.8), p.y * 0.3 + 0.2, p.z + rnd(0.8), rnd(1.5), 0.6, rnd(1.5), 0xe6f6ff, 0.5, 0.9, { grav: 0.5, drag: 2, grow: 1.5, alpha: 0.35 });
+        break;
+      }
       case "arcane": {
         flash(p, 2.2 * pw, 0xa060ff, 0xffe8ff, 0.24);
         for (let i = 0; i < 18 * pw; i++) { // implosión: de un anillo hacia el centro...
@@ -364,7 +371,7 @@ export function createSpellFx(scene: THREE.Scene, camera: THREE.Camera) {
 
   /** Proyectil (orbe) de `a` a `b` en `dur` s con su estela; al llegar, `burst`. */
   const orb = (el: ElementId, a: THREE.Vector3, b: THREE.Vector3, dur: number, size = 0.9) => {
-    const mode = el === "fire" ? M.orbFire : el === "frost" ? M.orbFrost : el === "arcane" || el === "shadow" ? M.orbArcane : M.flash;
+    const mode = el === "fire" ? M.orbFire : el === "frost" || el === "water" ? M.orbFrost : el === "arcane" || el === "shadow" ? M.orbArcane : M.flash;
     const E = ELEMENTS[el], d = dec(mode, E.color, E.glow, { bill: true }); if (!d) { burst(el, b, 1); return; }
     const A = a.clone(), B = b.clone(), p = new THREE.Vector3();
     let acc = 0, ph = Math.random() * TAU;
@@ -379,6 +386,8 @@ export function createSpellFx(scene: THREE.Scene, camera: THREE.Camera) {
           if (Math.random() < 0.2) smoke.emit(p.x, p.y, p.z, rnd(0.4), 0.6, rnd(0.4), 0x7a7068, 0.3, 0.7, { grav: -0.6, drag: 2, grow: 1.6, alpha: 0.22, fadeIn: 0.15 });
         } else if (el === "frost") {
           glow.emit(p.x + rnd(0.25), p.y + rnd(0.25), p.z + rnd(0.25), rnd(1), rnd(1), rnd(1), Math.random() < 0.5 ? 0xffffff : 0x9fd8ff, 0.06 + Math.random() * 0.05, 0.4, { grav: 3, drag: 2 });
+        } else if (el === "water") { // chorro: gotas que caen de la trayectoria
+          glow.emit(p.x + rnd(0.3), p.y + rnd(0.3), p.z + rnd(0.3), rnd(1.2), Math.random(), rnd(1.2), Math.random() < 0.5 ? 0xbfe5ff : 0x3c8fc4, 0.08 + Math.random() * 0.07, 0.45, { grav: 9, drag: 1 });
         } else { // arcano y sombra: motas que giran en espiral alrededor de la trayectoria
           const r = 0.3, cx = Math.cos(ph + acc), cy = Math.sin(ph + acc);
           glow.emit(p.x + cx * r, p.y + cy * r, p.z + cx * r * 0.5, cx * 0.6, cy * 0.6, 0, Math.random() < 0.5 ? E.color : E.glow, 0.08, 0.45, { drag: 3 });
@@ -528,6 +537,23 @@ export function createSpellFx(scene: THREE.Scene, camera: THREE.Camera) {
           while (spots.length < 9) { const a = Math.random() * TAU, r = Math.sqrt(Math.random()) * R; spots.push([x + Math.cos(a) * r, z + Math.sin(a) * r]); }
           spots.forEach(([mx, mz], i) => meteor(mx + rnd(0.6), mz + rnd(0.6), 0.1 + i * 0.12 + Math.random() * 0.08));
           ground(M.wave, x, z, R, 0xff5a10, 0xffd27a, 1.2, 0.2);
+        } else if (el === "fire" && sk.vfx === "tornado") { // torbellino: columna de llamas que gira y crece
+          ground(M.wave, x, z, R, 0xff5a10, 0xffd27a, 0.8);
+          ground(M.circle, x, z, R * 0.6, 0xff6a1f, 0xffd27a, 1.6, 0, { y: 0.1 });
+          run(1.6, k => {
+            const top = 1 + 7 * ease(Math.min(1, k * 1.6));
+            for (let i = 0; i < 12; i++) {
+              const h = Math.random() * top, a = time * 9 + h * 0.9 + (i / 12) * TAU, r = 0.6 + h * 0.32 + rnd(0.3);
+              glow.emit(x + Math.cos(a) * r, h, z + Math.sin(a) * r, -Math.sin(a) * 5, 2.5, Math.cos(a) * 5, Math.random() < 0.5 ? 0xffb347 : 0xff5a10, 0.25 + Math.random() * 0.25, 0.35, { grav: -2, drag: 2, grow: 0.4 });
+            }
+            if (Math.random() < 0.4) smoke.emit(x + rnd(1), top, z + rnd(1), rnd(1), 1.5, rnd(1), 0x6e655d, 0.8, 1.2, { grav: -0.4, grow: 1.6, alpha: 0.22, fadeIn: 0.2 });
+          });
+        } else if (el === "water") { // marea: ola circular que sale hacia fuera con espuma
+          ground(M.wave, x, z, R, 0x3c8fc4, 0xbfe5ff, 0.8);
+          ground(M.wave, x, z, R * 0.7, 0x5aa8e0, 0xffffff, 0.6, 0.1);
+          flash(new THREE.Vector3(x, 1, z), 3, 0x3c8fc4, 0xe6f6ff, 0.25);
+          run(0.6, k => { const r = 0.5 + R * ease(k); for (let i = 0; i < 12; i++) { const a = Math.random() * TAU; glow.emit(x + Math.cos(a) * r, 0.2 + Math.random() * 0.8, z + Math.sin(a) * r, Math.cos(a) * 4, 2 + Math.random() * 3, Math.sin(a) * 4, i % 2 ? 0xe6f6ff : 0x5aa8e0, 0.1 + Math.random() * 0.08, 0.6, { grav: 12, drag: 1 }); } });
+          for (let i = 0; i < 10; i++) { const a = Math.random() * TAU, r = Math.random() * R; smoke.emit(x + Math.cos(a) * r, 0.3, z + Math.sin(a) * r, Math.cos(a), 0.3, Math.sin(a), 0xe6f6ff, 0.8, 1.3, { grav: 0.2, drag: 1.5, grow: 1.6, alpha: 0.3 }); }
         } else if (el === "fire") { // llamarada: anillo de fuego con llamas en el frente
           ground(M.wave, x, z, R, 0xff5a10, 0xffd27a, 0.6);
           ground(M.wave, x, z, R * 0.75, 0xff8a2a, 0xffffff, 0.5, 0.06);
@@ -569,6 +595,15 @@ export function createSpellFx(scene: THREE.Scene, camera: THREE.Camera) {
         if (el === "physical" || el === "shadow") ground(M.wave, x, z, 2.2, cc, 0xffffff, 0.6); // sin runas: no es magia
         else ground(el === "light" || sk.kind === "heal" ? M.sun : M.circle, x, z, 1.8, cc, E.glow, 0.9);
         for (let i = 0; i < 36; i++) { const a = Math.random() * TAU, r = 0.4 + Math.random() * 0.6; glow.emit(x + Math.cos(a) * r, 0.2 + Math.random() * 0.5, z + Math.sin(a) * r, -Math.sin(a) * 1.2, 1.6 + Math.random() * 2.2, Math.cos(a) * 1.2, i % 2 ? E.glow : cc, 0.1, 0.8 + Math.random() * 0.4, { grav: -0.3, drag: 1 }); }
+        if (sk.vfx === "wisp") { // fuego fatuo / bendición: un orbe que sube y se deshace en motas sobre ti y los cercanos
+          const p0 = new THREE.Vector3(x, 1.5, z);
+          run(1.1, (k, dtk) => { const y = 1.5 + 1.4 * k; if (Math.random() < dtk * 60) glow.emit(x + rnd(0.3), y, z + rnd(0.3), rnd(0.6), 0.5, rnd(0.6), Math.random() < 0.5 ? E.glow : c, 0.3 * (1 - k) + 0.1, 0.5, { drag: 2 }); });
+          flash(p0, 2.4, c, E.glow, 0.5); ground(M.wave, x, z, sk.radius ?? 3, c, E.glow, 0.8);
+        }
+        if (sk.vfx === "tension") { // subida de tensión: chispazos alrededor del cuerpo
+          for (let i = 0; i < 8; i++) { const a = (i / 8) * TAU, b0 = new THREE.Vector3(x + Math.cos(a) * 1.05, 0.5 + Math.random() * 0.5, z + Math.sin(a) * 1.05); bolt(b0, b0.clone().add(new THREE.Vector3(rnd(0.6), 0.9 + Math.random() * 0.7, rnd(0.6))), E.color, 0.08, 0.4, i * 0.04); }
+          burst("lightning", new THREE.Vector3(x, 1, z), 0.8);
+        }
         if (el === "arcane" && sk.kind === "buff") { // escudo de maná: burbuja violeta breve
           const s = shells.find(q => q.id === -1);
           if (s) { s.id = -2; s.mesh.position.set(x, 1, z); s.mesh.scale.set(0.9, 1.15, 0.9); (s.u.uColor!.value as THREE.Color).setHex(c); s.u.uFire!.value = 0;
@@ -586,6 +621,7 @@ export function createSpellFx(scene: THREE.Scene, camera: THREE.Camera) {
           if (dot) smoke.emit(p.x, p.y + 0.3, p.z, 0, 0.8, 0, 0x6e655d, 0.4, 1, { grav: -0.3, grow: 1.4, alpha: 0.2, fadeIn: 0.2 });
         } else if (el === "frost") { for (let i = 0; i < 8; i++) glow.emit(p.x, p.y, p.z, rnd(5), Math.random() * 3, rnd(5), i % 2 ? 0xffffff : 0x9fd8ff, 0.07, 0.4, { grav: 9 }); }
         else if (el === "lightning") { for (let i = 0; i < 10; i++) glow.emit(p.x, p.y, p.z, rnd(9), Math.random() * 5, rnd(9), 0xf4f6ff, 0.05, 0.25, { grav: 14, drag: 2 }); }
+        else if (el === "water") { for (let i = 0; i < 9; i++) glow.emit(p.x, p.y, p.z, rnd(5), 1 + Math.random() * 3, rnd(5), i % 2 ? 0xbfe5ff : 0x5aa8e0, 0.08, 0.45, { grav: 12 }); }
         else if (el === "arcane") { for (let i = 0; i < 8; i++) glow.emit(p.x, p.y, p.z, rnd(3), rnd(3), rnd(3), i % 2 ? 0xf0dcff : 0xb36bff, 0.09, 0.5, { drag: 3 }); }
         else if (el === "light") { for (let i = 0; i < 8; i++) glow.emit(p.x + rnd(0.5), p.y, p.z + rnd(0.5), 0, 1.5 + Math.random() * 2, 0, 0xfff6da, 0.1, 0.6, { drag: 1 }); }
         else if (el === "shadow") { for (let i = 0; i < 5; i++) smoke.emit(p.x, p.y, p.z, rnd(2), rnd(2), rnd(2), 0x2a2236, 0.4, 0.6, { drag: 3, grow: 1.4, alpha: 0.5 }); }

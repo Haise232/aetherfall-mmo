@@ -172,6 +172,13 @@ export class Character {
   private workDy = 0; // cuánto baja el cuerpo (agachado o de rodillas), en metros
   private workSaved = new Map<THREE.Object3D, { base: THREE.Quaternion; after: THREE.Quaternion }>();
   private workBones?: Record<string, THREE.Object3D | undefined>;
+  /**
+   * Conjuro de una definitiva épica (lo mueve world/epic.ts): `k` de rodillas rezando, `point` brazo derecho señalando,
+   * `reach` brazo izquierdo tendido al cielo (La Creación) y `lev` metros que levita. Todo a 0: de pie, como siempre.
+   */
+  readonly chant = { k: 0, point: 0, reach: 0, lev: 0 };
+  private chantSaved = new Map<THREE.Object3D, { base: THREE.Quaternion; after: THREE.Quaternion }>();
+  private chantBones?: Record<string, THREE.Object3D | undefined>;
 
   constructor(look: Look, private opts: { shadow?: boolean; scale?: number } = {}) {
     this.look = look;
@@ -412,7 +419,47 @@ export class Character {
     const sw = this.swim && !this.dead;
     if (sw || this.swimK > 0) this.animateSwim(dt, speed, sw);
     this.animateWork(dt);
+    this.animateChant();
   }
+
+  /** Postura del conjuro épico (ver `chant`): capa por código encima de todo, como las faenas. */
+  private animateChant() {
+    const mdl = this.model, c = this.chant;
+    for (const [bone, q] of this.chantSaved) if (bone.quaternion.equals(q.after)) bone.quaternion.copy(q.base);
+    if (!mdl || this.dead || (c.k <= 0.001 && c.point <= 0.001 && c.reach <= 0.001 && Math.abs(c.lev) <= 0.001)) { this.chantSaved.clear(); return; }
+    const b = (this.chantBones ??= Object.fromEntries(["spine", "head", "upperarml", "upperarmr", "lowerarml", "lowerarmr", "upperlegl", "upperlegr", "lowerlegl", "lowerlegr"].map(n => [n, mdl.getObjectByName(n)])));
+    for (const bone of Object.values(b)) {
+      if (!bone) continue;
+      let q = this.chantSaved.get(bone); if (!q) this.chantSaved.set(bone, q = { base: new THREE.Quaternion(), after: new THREE.Quaternion() });
+      q.base.copy(bone.quaternion);
+    }
+    const R = (n: string, axis: THREE.Vector3, ang: number) => { if (ang) rotBone(mdl, b[n], axis, ang); };
+    const k = c.k, pt = c.point, rr = c.reach, pray = k * (1 - pt) * (1 - rr);
+    // piernas: la izquierda adelantada con el pie en el suelo, la derecha con la rodilla apoyada
+    R("upperlegl", X, -1.45 * k); R("lowerlegl", X, 1.5 * k); R("upperlegr", X, -0.1 * k); R("lowerlegr", X, 1.55 * k);
+    R("spine", X, 0.18 * pray - 0.1 * rr);
+    R("head", X, 0.35 * pray - 0.2 * pt * k - 0.15 * rr);
+    // alcanzar (Adán hacia el Creador): brazo izquierdo tendido al frente, el derecho relajado y algo abierto
+    if (rr > 0) { R("upperarml", X, -1.6 * rr); R("upperarml", Z, 0.12 * rr); R("lowerarml", X, -0.12 * rr); R("upperarmr", Z, -0.3 * rr); }
+    // rezando: manos juntas al pecho
+    R("upperarml", X, -0.9 * pray); R("upperarml", Z, 0.5 * pray); R("lowerarml", X, -1.3 * pray);
+    R("upperarmr", X, -0.9 * pray); R("upperarmr", Z, -0.5 * pray); R("lowerarmr", X, -1.3 * pray);
+    // señalar al pecador: brazo derecho estirado al frente y un poco hacia arriba
+    if (pt > 0) { R("upperarmr", X, -1.75 * pt); R("lowerarmr", X, -0.1 * pt); }
+    for (const bone of Object.values(b)) { if (!bone) continue; const q = this.chantSaved.get(bone); if (q) q.after.copy(bone.quaternion); }
+    if (this.swimK === 0) this.holder.position.y += c.lev - 0.42 * k; // de rodillas el cuerpo baja; levitando sube
+  }
+  /** Punta del índice (mano + ¾ del antebrazo) de la mano `side` en el mundo; null si el modelo no ha cargado. */
+  fingerTip(side: "l" | "r", out: THREE.Vector3): THREE.Vector3 | null {
+    const mdl = this.model; if (!mdl) return null;
+    const lo = mdl.getObjectByName("lowerarm" + side), hd = mdl.getObjectByName("hand" + side); if (!lo || !hd) return null;
+    mdl.updateWorldMatrix(true, true);
+    const a = lo.getWorldPosition(wv), h = hd.getWorldPosition(out), len = a.distanceTo(h);
+    if (len < 1e-4) return out;
+    return out.add(wv2.copy(h).sub(a).multiplyScalar(0.75));
+  }
+  /** Materiales propios del modelo (para que el Creador brille). */
+  get materials() { return this.mats; }
 
   /**
    * Faenas: capa por código encima del mezclador (como el nado, deshace cada fotograma lo que puso en el anterior).

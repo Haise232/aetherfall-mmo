@@ -5,7 +5,7 @@ import { DODGE, dodgeStep } from "@mmorpg/shared";
 import { MARKET_RANGE, TICK_MS, clampFlyY, clampXZ, fmtCoins, mergeEntity, undergroundAt } from "@mmorpg/shared";
 import { BOAT_BOW, BOAT_BEAM, SHOPS, SHOP_RANGE, ISLES_REGION_X, boatFits, gateOf, isBoat, type BoatId } from "@mmorpg/shared";
 import { GATHER, GATHER_NODES, RARITIES, gatherOfJob, gatherTime, hasRhythm, rarityOf, type GatherKind } from "@mmorpg/shared";
-import { START_SKILLS, equippedSkills, freePoints, rankedSkill, skillByKey } from "@mmorpg/shared";
+import { START_SKILLS, equippedSkills, freePoints, rankedSkill, skillByKey, BUFFS, castTime, epicKey } from "@mmorpg/shared";
 import type { CharSummary } from "@mmorpg/shared";
 import { DISTRICTS, SEATS, SEAT_RANGE, TOWNSFOLK_SEATS, districtAt, type DistrictId } from "@mmorpg/shared";
 import { createGatherNodes } from "./world/nodes";
@@ -64,6 +64,9 @@ import { createAmbience } from "./world/ambience";
 import { createSwimFx } from "./world/swimFx";
 import { createTelegraphs } from "./world/telegraph";
 import { createSpellFx, type StatusView } from "./world/spellFx";
+import { createEpic } from "./world/epic";
+import { createWeather } from "./world/weather";
+import { createFlash } from "./world/epicKit";
 import { ELEMENTS, type ElementId } from "@mmorpg/shared";
 import { SHIP, SHIP_LINES, aboardShip, carryPoint, shipConstrain, shipPoses, shipTurn, stopPlace, type ShipPose } from "@mmorpg/shared";
 import { createShips } from "./world/ships";
@@ -195,6 +198,7 @@ interface View {
   samples: Sample[]; // posiciones recibidas (hora del servidor) para interpolar a los demás
   iry: number; // orientación interpolada
   ex: number; ez: number; // desvío visual que se disipa (al llegar un snapshot tras extrapolar)
+  sink?: number; // hundida bajo tierra (las raíces de Yggdrasil la arrastran: world/epic.ts)
 }
 const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 
@@ -708,7 +712,16 @@ ws.onmessage = ev => {
     } else if (ev.e === "jump") {
       const v = views.get(ev.id);
       if (v && ev.id !== myId && v.jumpT < 0) { v.jumpT = 0; v.player?.jump(); } // el salto propio ya se inició al pulsar
-    } else if (ev.e === "cast") {
+    } else if (ev.e === "chant") { // empieza el conjuro de una definitiva épica (el servidor lo lleva y lo rompe)
+      const cv = views.get(ev.id), base = skillByKey(cv?.state.look, ev.k);
+      if (cv && base) {
+        const sk = ev.id === myId ? rankedSkill(base, invState?.skills?.ranks[ev.k] ?? 1) : base;
+        epic.chant(ev.id, sk, ev.dur, ev.x, ev.z, ev.ry, ev.at);
+        if (ev.id === myId) { charYaw = ev.ry; pendingCast = null; attacking = false; }
+      }
+    } else if (ev.e === "chantEnd") epic.breakChant(ev.id);
+    else if (ev.e === "weather") epic.weather(ev.kind, ev.sec, ev.text);
+    else if (ev.e === "cast") {
       onCast(ev.id, ev.slot, ev.k, ev.to, ev.chain);
       const cv = views.get(ev.id), csk = ev.k ? skillByKey(cv?.state.look, ev.k) : undefined;
       if (cv && csk?.kind === "strike" && (csk.range ?? 0) > 4) combatSound.play("whoosh", cv.group.position.x, 1.4 + cv.alt, cv.group.position.z, ev.id === myId || ev.to === myId, 0.85); // proyectil o rayo de habilidad
@@ -1229,6 +1242,32 @@ function pray() {
 // El cliente solo comprueba lo evidente para dar un aviso claro; el servidor decide si se lanza y aplica el enfriamiento.
 const fx = createFx(scene);
 const spellFx = createSpellFx(scene, camera); // efectos de las habilidades por elemento (world/spellFx.ts)
+// Definitivas épicas: conjuro con recitado, cámara de cine, el golpe de cada una y el clima que dejan (world/epic.ts)
+const screenFlash = createFlash();
+const weather = createWeather(scene, a => screenFlash.flash(a));
+const epic = createEpic({
+  scene, camera, weather, sky,
+  actor(id) {
+    const v = views.get(id); if (!v) return undefined;
+    return { pos: id === myId ? new THREE.Vector3(pred.x, 0, pred.z) : v.group.position, ry: v.rot.rotation.y, char: v.player };
+  },
+  foes(x, z, r) {
+    const out: { id: number; pos: THREE.Vector3 }[] = [];
+    for (const v of views.values()) if (v.wolf && !v.state.dead && Math.hypot(v.tx - x, v.tz - z) <= r) out.push({ id: v.state.id, pos: v.group.position.clone() });
+    return out;
+  },
+  sink(id, y) { const v = views.get(id); if (v) v.sink = y; },
+  shake(a) { shake = Math.min(1, Math.max(shake, a)); },
+  flash: a => screenFlash.flash(a),
+  log: (text, color) => say(text, color),
+  bubble(id, text) {
+    const v = views.get(id); if (!v?.player) return;
+    v.bubble ??= createBubble({ border: id === myId ? "#9fd0ff" : "#e2b23f", scale: 0.9 });
+    if (!v.bubble.sprite.parent) v.group.add(v.bubble.sprite);
+    v.bubble.show(text);
+  },
+  myId: () => myId,
+});
 /** Lo que se ve con un estado de elemento (quemándose, ralentizado) para que spellFx lo pinte. */
 const statusViews: StatusView[] = [];
 function collectStatus(): StatusView[] {
@@ -1326,7 +1365,7 @@ function combatFrame(dt: number, t: number, now: number) {
   }
 }
 const auraGeo = new THREE.RingGeometry(0.75, 0.95, 32).rotateX(-Math.PI / 2);
-const AURA = { guard: 0x6fb4ff, rage: 0xff7a4a, aegis: 0xffd98a };
+const AURA = { guard: 0x6fb4ff, rage: 0xff7a4a, aegis: 0xffd98a, tension: 0xf4f0a0 };
 /** La diosa bendice a quien reza: rayo desde la estrella de la estatua, columna de luz, chispas y, si se transforma, alas de luz. */
 function onBless(id: number, transformed: boolean) {
   const v = views.get(id); if (!v) return;
@@ -1359,6 +1398,12 @@ function castSkill(slot: number) {
     if (!(t && near(t)) && ![...views.values()].some(v => v.state.kind === "mob" && near(v))) return deny("No hay ningún enemigo a tu alcance.");
   }
   if (me.state.stun || myDodge) return deny();
+  if (epic.busy) return deny("Estás conjurando: no te muevas o el conjuro se romperá.");
+  if (castTime(sk) > 0) { // definitiva épica: el servidor empieza el conjuro (evento chant) y la lanza al acabar
+    if (hostile && inSafeZone(px, pz)) return deny();
+    send({ t: "skill", slot });
+    return;
+  }
   send({ t: "skill", slot });
   // optimista: animación y recarga ya; si el servidor no lo confirma (evento cast) a tiempo, se devuelve (frame → combatFrame)
   skillBar.start(slot, sk.cd * (passiveOf(me.state.look)?.cdMult ?? 1), now); // (eq.sk ya lleva el rango)
@@ -1374,6 +1419,13 @@ function onCast(id: number, slot: number, k?: string, to?: number, chain?: numbe
   if (id === myId && pendingCast?.slot === slot) pendingCast = null;
   if (!mine) v.player?.cast(sk.anim);
   const x = v.tx, z = v.tz, t = to !== undefined ? views.get(to) : undefined;
+  const ek = epicKey(sk);
+  if (ek && ek !== "tornado") { // definitiva épica: su propia escena (world/epic.ts) en vez del efecto de siempre
+    epic.release(id, sk, id === myId ? new THREE.Vector3(pred.x, 0, pred.z) : v.group.position.clone());
+    if (id === myId) skillBar.start(slot, sk.cd * (passiveOf(v.state.look)?.cdMult ?? 1), performance.now());
+    return;
+  }
+  if (ek) epic.release(id, sk, v.group.position.clone()); // el torbellino: el grito
   // efectos del elemento (world/spellFx.ts): desde donde se le ve ahora (tú: tu predicción, antes de recolocarte)
   const from = id === myId ? new THREE.Vector3(pred.x, 0, pred.z) : v.group.position.clone();
   const chestOf = (o: View) => new THREE.Vector3(o.group.position.x, chestY(o), o.group.position.z);
@@ -1572,7 +1624,7 @@ function control(dt: number, me: View, now: number) {
   let auto = false; // movimiento sin teclas: ir al punto del clic o perseguir al objetivo
   if (pred.ready) {
     const bx0 = pred.x, bz0 = pred.z;
-    const speed = PLAYER.speed * (boat ? MOUNTS[boat].speedMult : flying ? myMount().speedMult : passiveOf(me.state.look)?.speed ?? 1) * (swimming ? SWIM.speedMult : 1);
+    const speed = PLAYER.speed * (boat ? MOUNTS[boat].speedMult : flying ? myMount().speedMult : (passiveOf(me.state.look)?.speed ?? 1) * (me.state.buff ? BUFFS[me.state.buff].speed ?? 1 : 1)) * (swimming ? SWIM.speedMult : 1);
     if (rolling) {
       const r = myDodge!, t1 = Math.min(DODGE.dur, r.t + dt);
       [pred.x, pred.z] = dodgeStep(pred.x, pred.z, r.dx, r.dz, r.t, t1, pred.y);
@@ -1708,7 +1760,7 @@ function frame() {
     const shipK = v === me ? myShip : v.onShip ?? -1;
     v.deck = (v.deck ?? 0) + ((shipK >= 0 ? SHIP.deckY + ships.bob(shipK) : 0) - (v.deck ?? 0)) * Math.min(1, dt * 10);
     if (v.deck < 0.002) v.deck = 0;
-    v.rot.position.y = v.alt + hop + v.deck;
+    v.rot.position.y = v.alt + hop + v.deck + (v.sink ?? 0);
     const wd = (v.sw ?? 0) * 1.1 - v.deck;
     v.bars.position.y = v.barsY + v.alt + (v.seatY ?? 0) - wd;
     if (v.label && !v.dragon) v.label.position.y = 2.9 + v.alt + (v.seatY ?? 0) - wd;
@@ -1868,6 +1920,8 @@ function frame() {
   const cp = Math.cos(pitch);
   camera.position.set(camTarget.x - Math.sin(yaw) * cp * dist, Math.max(0.6, camTarget.y + Math.sin(pitch) * dist), camTarget.z - Math.cos(yaw) * cp * dist);
   camera.lookAt(camTarget);
+  epic.update(dt);
+  epic.camera(dt); // plano de cine mientras conjuras tu definitiva
   dragonSound.listener(camera.position.x, camera.position.y, camera.position.z, yaw);
 
   combatFrame(dt, t, now);
@@ -1997,6 +2051,8 @@ function frame() {
   if (me && joined) showDistrict(districtAt(me.group.position.x, me.group.position.z));
   const under = undergroundAt(camTarget.x, camTarget.z); // bajo la montaña: sin sol ni pájaros
   sky.update(camera.position, t, under);
+  weather.update(dt, camera.position, lobby.lights, scene.fog as THREE.Fog | null, under, sky.tintDome);
+  screenFlash.update(dt);
   deepforge.update(dt, t, camera.position);
   isles.update(dt, t, camTarget, sky.lightDir);
   ships.update(dt, t, shipClock(now), camera.position, sky.night);
