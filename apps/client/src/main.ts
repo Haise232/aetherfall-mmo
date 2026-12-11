@@ -651,7 +651,8 @@ ws.onmessage = ev => {
         a.wolf?.attack(); a.player?.attack(); // las habilidades ya tienen su animación
         const ac = a.state.look && classOf(a.state.look[0]);
         if (ac?.range) { // ataque a distancia
-          fx.bolt(new THREE.Vector3(a.tx, 1.4 + a.alt, a.tz), new THREE.Vector3(b.tx, b.wolf ? 0.9 : 1.2, b.tz), lookColor(a.state.look));
+          const from = new THREE.Vector3(a.tx, 1.4 + a.alt, a.tz), to = new THREE.Vector3(b.tx, b.wolf ? 0.9 : 1.2, b.tz);
+          if (ac.id === "ranger") fx.arrow(from, to); else fx.bolt(from, to, lookColor(a.state.look));
           combatSound.play("whoosh", a.group.position.x, 1.4 + a.alt, a.group.position.z, ev.from === myId || ev.to === myId);
         } else if (a.state.mob === "spider") { // la araña escupe a distancia: bolita verdosa en arco
           const d = Math.hypot(b.group.position.x - a.group.position.x, b.group.position.z - a.group.position.z);

@@ -5,8 +5,8 @@ import { CLASSES, TONES, classOf, type GatherKind, type LookSel } from "@mmorpg/
 import { createTools, type ToolSet } from "./tools";
 
 // Personajes con esqueleto y animaciones (KayKit Adventurers, CC0; ver public/models/CREDITOS.md).
-// Los cinco modelos comparten el mismo esqueleto, así que las armas de uno valen en la mano de otro.
-export type Kind = "Mage" | "Knight" | "Barbarian" | "Rogue" | "Rogue_Hooded";
+// Los modelos comparten los nombres de los huesos (el Ranger es de la versión 2.0, montado con tools/assets/build-ranger.mjs), así que las armas de uno valen en la mano de otro.
+export type Kind = "Mage" | "Knight" | "Barbarian" | "Rogue" | "Rogue_Hooded" | "Ranger";
 
 const GLOW = 1; // intensidad del resplandor de las formas bendecidas
 const SCALE = 0.85; // los modelos miden ~2.25; el mundo usa ~1.9 m
@@ -18,7 +18,7 @@ const load = (kind: Kind) => {
   return p;
 };
 /** Precarga para que el primer personaje no aparezca con retraso. */
-export const preloadCharacters = (kinds: Kind[] = ["Mage", "Knight", "Rogue", "Rogue_Hooded", "Barbarian"]) => Promise.all(kinds.map(load));
+export const preloadCharacters = (kinds: Kind[] = ["Mage", "Knight", "Rogue", "Rogue_Hooded", "Barbarian", "Ranger"]) => Promise.all(kinds.map(load));
 
 // Accesorios: nodo dentro del .glb y modelo que lo contiene.
 const ACCESSORY_OWNER: Record<string, Kind> = {
@@ -26,8 +26,9 @@ const ACCESSORY_OWNER: Record<string, Kind> = {
   "1H_Axe": "Barbarian", "2H_Axe": "Barbarian", Mug: "Barbarian", Barbarian_Hat: "Barbarian", Barbarian_Cape: "Barbarian", Barbarian_Round_Shield: "Barbarian",
   "1H_Wand": "Mage", "2H_Staff": "Mage", Spellbook: "Mage", Mage_Hat: "Mage", Mage_Cape: "Mage",
   Knife: "Rogue", Rogue_Cape: "Rogue",
+  Bow: "Ranger",
 };
-const SLOT_OF = (name: string) => /Shield|Spellbook|Offhand/.test(name) ? "handslotl" : /Hat|Helmet/.test(name) ? "head" : /Cape/.test(name) ? "chest" : "handslotr";
+const SLOT_OF = (name: string) => /Shield|Spellbook|Offhand|Bow/.test(name) ? "handslotl" : /Hat|Helmet/.test(name) ? "head" : /Cape/.test(name) ? "chest" : "handslotr";
 
 // polygonOffset: la sombra de contacto se dibuja siempre por delante del pavimento, sin parpadeo por profundidad.
 const BLOB = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.26, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -12, polygonOffsetUnits: -12 });
@@ -330,7 +331,7 @@ export class Character {
   attack() {
     if (!this.mixer) { this.pendingAttack = true; return; }
     if (this.dead) return;
-    const clip = this.look.kind === "Mage" ? "Spellcast_Shoot" : this.armed ? (Math.random() < 0.5 ? "1H_Melee_Attack_Chop" : "1H_Melee_Attack_Slice_Diagonal") : "Unarmed_Melee_Attack_Punch_A";
+    const clip = this.look.kind === "Mage" ? "Spellcast_Shoot" : this.look.kind === "Ranger" ? "Ranged_Bow_Release" : this.armed ? (Math.random() < 0.5 ? "1H_Melee_Attack_Chop" : "1H_Melee_Attack_Slice_Diagonal") : "Unarmed_Melee_Attack_Punch_A";
     this.oneShot = clip; this.play(clip, 0.08, true, 1.5);
   }
   /** Animación de una habilidad (si el modelo la tiene). */
@@ -629,7 +630,8 @@ function rotBone(model: THREE.Object3D, bone: THREE.Object3D | undefined, axis: 
 export function playerLook(sel?: LookSel, weapon?: string): Look {
   const cls = (sel && classOf(sel[0])) ?? CLASSES[0]!, style = cls.styles[sel?.[1] ?? 0] ?? cls.styles[0]!;
   const show = [...style.show];
-  if (weapon === "rusty_sword") show.push("1H_Sword");
+  if (cls.id === "ranger") show.push(...(style.unarmed ?? cls.unarmed));
+  else if (weapon === "rusty_sword") show.push("1H_Sword");
   else if (weapon === "wooden_club") show.push("1H_Axe");
   else show.push(...(style.unarmed ?? cls.unarmed));
   if (weapon && cls.id === "knight") show.push(style.shield ?? "Round_Shield");

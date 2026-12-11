@@ -20,7 +20,7 @@ const CSS = `
 #create input[type=radio] { position: absolute; opacity: 0; pointer-events: none; }
 
 /* Clases: cuatro pendones, cada uno con su esmalte. El elegido se llena de color. */
-#create .classes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+#create .classes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
 #create .cls { display: block; cursor: pointer; padding: 12px 10px 26px; text-align: center; font: 600 26px/1 var(--display);
   background: var(--pizarra-d); color: var(--cal-d); border-top: 6px solid var(--c);
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 14px), 0 100%); }

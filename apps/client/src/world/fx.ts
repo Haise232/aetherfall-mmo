@@ -48,6 +48,11 @@ interface Knock { obj: THREE.Object3D; dx: number; dz: number; amp: number; t: n
 const kAxis = new THREE.Vector3(), kQ = new THREE.Quaternion(), kQ2 = new THREE.Quaternion();
 const frozen = new WeakMap<object, number>(), wrapped = new WeakSet<object>();
 
+// Flecha: a lo largo de +Z (lookAt apunta +Z hacia el destino), astil, punta de hierro y plumas
+const arrowShaft = new THREE.CylinderGeometry(0.018, 0.018, 0.8, 5).rotateX(Math.PI / 2);
+const arrowHead = new THREE.ConeGeometry(0.045, 0.14, 6).rotateX(Math.PI / 2).translate(0, 0, 0.46);
+const arrowFletch = new THREE.BoxGeometry(0.1, 0.008, 0.16).translate(0, 0, -0.34);
+const arrowWood = new THREE.MeshBasicMaterial({ color: 0x8a5a2b }), arrowIron = new THREE.MeshBasicMaterial({ color: 0xb8bcc4 }), arrowFeather = new THREE.MeshBasicMaterial({ color: 0xe9e2cf, side: THREE.DoubleSide });
 export function createFx(scene: THREE.Scene) {
   const items: Item[] = [];
   const glowPool = makePool(scene, 160, true), dirtPool = makePool(scene, 160, false);
@@ -92,6 +97,20 @@ export function createFx(scene: THREE.Scene) {
     bolt(from: THREE.Vector3, to: THREE.Vector3, color: number) {
       const m = new THREE.Mesh(ballGeo, mat(color)), a = from.clone(), b = to.clone();
       add(m, Math.min(0.35, 0.08 + a.distanceTo(b) * 0.018), (k, o) => { o.position.lerpVectors(a, b, k); if (k >= 1) api.ring(b.x, b.z, 1.3, color, 0.3, b.y); });
+    },
+    /** Flecha del explorador: vuela en un arco suave de `from` a `to`, apuntando hacia donde va, y deja una estela tenue. */
+    arrow(from: THREE.Vector3, to: THREE.Vector3) {
+      const a = from.clone(), b = to.clone(), L = a.distanceTo(b), h = Math.min(0.9, L * 0.04), prev = a.clone();
+      // el astil es la malla principal (su material se libera al terminar); punta y plumas cuelgan de él con materiales compartidos
+      const m = new THREE.Mesh(arrowShaft, arrowWood.clone()), f2 = new THREE.Mesh(arrowFletch, arrowFeather); f2.rotation.z = Math.PI / 2;
+      m.add(new THREE.Mesh(arrowHead, arrowIron), new THREE.Mesh(arrowFletch, arrowFeather), f2);
+      add(m, Math.min(0.35, 0.08 + L * 0.018), (k, o) => {
+        prev.copy(o.position);
+        o.position.lerpVectors(a, b, k); o.position.y += Math.sin(Math.PI * k) * h;
+        if (k > 0) { o.lookAt(prev.lerp(o.position, 2)); emit(glowPool, o.position.x, o.position.y, o.position.z, 0, 0, 0, 0xfff1c8, 0.08, 0.18, { grav: 0, alpha: 0.5 }); }
+        else o.lookAt(b);
+        if (k >= 1) o.visible = false;
+      });
     },
     /** Escupitajo o piedra lanzada: bola que vuela en arco de `from` a `to` en `dur` s y salpica al llegar. */
     lob(from: THREE.Vector3, to: THREE.Vector3, color: number, dur: number, size = 0.7) {

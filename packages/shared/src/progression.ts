@@ -16,6 +16,7 @@ export const ULTIMATES: Record<ClassId, SkillDef> & Record<string, SkillDef> = {
   barbarian: { name: "Terremoto", desc: "Golpeas el suelo con tal fuerza que dañas y derribas a todos los enemigos cercanos.", cd: 28, kind: "aoe", radius: 6, mult: 2.6, stun: 1.5, anim: "2H_Melee_Attack_Spinning", element: "physical", vfx: "slam" },
   mage: { name: "Lluvia de meteoros", desc: "Haces caer fuego del cielo sobre todos los enemigos que te rodean y los deja ardiendo.", cd: 30, kind: "aoe", radius: 7, mult: 2.2, stun: 1, anim: "Spellcast_Long", element: "fire" },
   rogue: { name: "Danza de cuchillas", desc: "Un torbellino de cuchilladas alcanza a todos los enemigos a tu alrededor.", cd: 24, kind: "aoe", radius: 4.5, mult: 2.6, anim: "Dualwield_Melee_Attack_Slice", element: "physical" },
+  ranger: { name: "Lluvia de flechas", desc: "Disparas al cielo una nube de flechas que cae sobre todos los enemigos a tu alrededor y los clava en el sitio.", cd: 28, kind: "aoe", radius: 8, mult: 2.4, stun: 1.5, anim: "Ranged_Bow_Release_Up", element: "physical" },
   "Paladín": { name: "Juicio divino", desc: "La luz de la diosa estalla a tu alrededor: daña, aturde y te cura un 20 %.", cd: 30, kind: "aoe", radius: 6, mult: 2.8, stun: 2, heal: 0.2, anim: "1H_Melee_Attack_Slice_Horizontal", element: "light" },
   // La Creación sustituye al Juicio solar (misma casilla «u»: los rangos guardados se conservan)
   "Mago de la Luz": { name: "La Creación", desc: "El cielo se abre y la mano del Creador desciende hasta casi rozar la tuya: cura por completo a todos los jugadores en un radio inmenso y hace de día, con un sol radiante, sobre todo Valdoria.", cd: 60, kind: "heal", radius: 150, heal: 1, anim: "Spellcast_Long", element: "light", vfx: "creation" },
@@ -62,6 +63,14 @@ export const ALT_SKILLS: Record<ClassId, [AltSkill[], AltSkill[], AltSkill[]]> =
      { name: "Asalto", desc: "Saltas sobre un enemigo lejano con un golpe doble.", cd: 12, kind: "charge", range: 9, mult: 2.0, anim: "Dualwield_Melee_Attack_Chop", element: "physical", req: 8 }],
     [{ name: "Hoja envenenada", desc: "Durante 6 s haces un 50 % más de daño.", cd: 18, kind: "buff", buff: "rage", dur: 6, anim: "Use_Item", element: "shadow", req: 3 },
      { name: "Abanico de cuchillas", desc: "Lanzas cuchillas en todas direcciones.", cd: 10, kind: "aoe", radius: 4, mult: 1.4, anim: "Throw", element: "physical", req: 8 }],
+  ],
+  ranger: [
+    [{ name: "Flecha ígnea", desc: "Una flecha envuelta en brea encendida que deja al objetivo ardiendo.", cd: 6, kind: "strike", range: 15, mult: 1.6, anim: "Ranged_Bow_Release", element: "fire", req: 3 },
+     { name: "Flecha aturdidora", desc: "Una flecha de punta roma que aturde 2 s al objetivo.", cd: 8, kind: "strike", range: 15, mult: 1.2, stun: 2, anim: "Ranged_Bow_Release", element: "physical", req: 8 }],
+    [{ name: "Retirada", desc: "Ruedas 7 m hacia delante para ganar distancia.", cd: 8, kind: "blink", range: 7, anim: "Dodge_Forward", element: "physical", req: 3 },
+     { name: "Flecha helada", desc: "Una flecha de escarcha que congela 1 s al objetivo y luego lo ralentiza.", cd: 9, kind: "strike", range: 15, mult: 1.4, stun: 1, anim: "Ranged_Bow_Release", element: "frost", req: 8 }],
+    [{ name: "Vendaje", desc: "Te vendas las heridas: recuperas un 30 % de tu vida.", cd: 18, kind: "heal", heal: 0.3, anim: "Use_Item", element: "physical", req: 3 },
+     { name: "Camuflaje", desc: "Te pegas al terreno: durante 5 s recibes menos de la mitad del daño.", cd: 18, kind: "buff", buff: "guard", dur: 5, anim: "Crouching", element: "shadow", req: 8 }],
   ],
 };
 
@@ -163,6 +172,7 @@ export const CLASS_TITLES: Record<ClassId, string[]> = {
   knight: ["Escudero", "Caballero", "Campeón", "Señor de la guerra", "Leyenda del reino"],
   barbarian: ["Saqueador", "Guerrero", "Berserker", "Caudillo", "Leyenda de la sierra"],
   mage: ["Aprendiz", "Hechicero", "Mago", "Archimago", "Leyenda arcana"],
+  ranger: ["Batidor", "Rastreador", "Montaraz", "Cazador de bestias", "Leyenda de los bosques"],
   rogue: ["Ratero", "Ladrón", "Asesino", "Maestro de sombras", "Leyenda de los callejones"],
 };
 /** Bonificación de vida y daño de cada rango de clase (+5 % por rango por encima del primero). */

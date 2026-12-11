@@ -31,7 +31,7 @@ export interface SkillDef {
 }
 export type SkillVfx = "slam" | "flame" | "tornado" | "wisp" | "ice" | "frost" | "thunder" | "chain" | "tension" | "water" | "wave"
   | "purgatory" | "blizzard" | "ecatombe" | "deluge" | "creation";
-export type ClassId = "knight" | "barbarian" | "mage" | "rogue";
+export type ClassId = "knight" | "barbarian" | "mage" | "rogue" | "ranger";
 // Pasiva: siempre activa, la aplica el servidor. Cada clase (y cada forma bendecida) tiene la suya.
 export interface PassiveDef {
   name: string; desc: string;
@@ -68,7 +68,7 @@ export const MOUNTS: Record<MountId, { name: string; flies: boolean; speedMult: 
 };
 export interface StyleDef {
   name: string;
-  kind: "Knight" | "Barbarian" | "Mage" | "Rogue" | "Rogue_Hooded"; // modelo (.glb)
+  kind: "Knight" | "Barbarian" | "Mage" | "Rogue" | "Rogue_Hooded" | "Ranger"; // modelo (.glb)
   show: string[]; // accesorios visibles
   hidden?: boolean; // no se muestra en la creación inicial
   tint?: number; // tinte opcional del modelo
@@ -209,6 +209,21 @@ export const CLASSES: ClassDef[] = [
       { name: "Puñalada", desc: "Estocada rápida y fuerte al objetivo.", cd: 5, kind: "strike", range: 3, mult: 2, anim: "1H_Melee_Attack_Stab", element: "physical" },
       { name: "Paso sombrío", desc: "Apareces junto a un objetivo lejano y lo golpeas.", cd: 10, kind: "charge", range: 12, mult: 1.5, anim: "Dualwield_Melee_Attack_Stab", element: "shadow" },
       { name: "Bomba de humo", desc: "Aturde 3 s a los enemigos cercanos.", cd: 14, kind: "aoe", radius: 4, mult: 0.5, stun: 3, anim: "Throw", element: "shadow" },
+    ],
+  },
+  {
+    // Explorador: modelo Ranger de KayKit Adventurers 2.0 (CC0) con las animaciones de arco de KayKit Character Animations 1.1
+    id: "ranger", name: "Explorador", blurb: "Vigila los caminos desde los bosques. Arco largo y vista de halcón.", color: 0x7a9a3c, unarmed: ["Bow"], range: 15, mount: "horse",
+    passive: { name: "Ojo de halcón", desc: "20 % de probabilidad de un crítico de daño ×1,8. Corres un 8 % más rápido.", crit: 0.2, critMult: 1.8, speed: 1.08 },
+    styles: [
+      { name: "Montaraz", kind: "Ranger", show: [] },
+      { name: "Cazador del norte", kind: "Ranger", show: [], tint: 0xd8e2ff },
+      { name: "Guarda del bosque", kind: "Ranger", show: [], tint: 0xd9f0c8 },
+    ],
+    skills: [
+      { name: "Disparo certero", desc: "Una flecha tensada al máximo golpea muy fuerte desde muy lejos.", cd: 5, kind: "strike", range: 17, mult: 2, anim: "Ranged_Bow_Release", element: "physical" },
+      { name: "Andanada", desc: "Disparas a quemarropa a todos los enemigos que te rodean.", cd: 10, kind: "aoe", radius: 5, mult: 1.3, anim: "Ranged_Bow_Release_Up", element: "physical" },
+      { name: "Concentración", desc: "Contienes la respiración: durante 6 s haces un 50 % más de daño.", cd: 18, kind: "buff", buff: "rage", dur: 6, anim: "Ranged_Bow_Aiming_Idle", element: "physical" },
     ],
   },
 ];
