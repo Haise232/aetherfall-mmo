@@ -12,7 +12,7 @@ Sin instalar nada: entras desde la web y juegas con tus amigos en el mismo mundo
 <br />
 
 <!-- DIRECCION -->
-[![Jugar la beta](https://img.shields.io/badge/JUGAR-AHORA-e9b949?style=for-the-badge&logo=cloudflare&logoColor=white)](https://multi-jade-volleyball-mechanisms.trycloudflare.com)
+[![Jugar la beta](https://img.shields.io/badge/JUGAR-AHORA-e9b949?style=for-the-badge&logo=cloudflare&logoColor=white)](https://hose-combines-features-advantage.trycloudflare.com)
 <!-- /DIRECCION -->
 ![Estado](https://img.shields.io/badge/ESTADO-BETA_POR_INVITACI%C3%93N-9b2f3d?style=for-the-badge)
 [![Licencia](https://img.shields.io/badge/LICENCIA-MIT-green?style=for-the-badge)](LICENSE)
@@ -75,7 +75,7 @@ El servidor es **autoritativo**: el cliente solo envía intenciones y el servido
 <!-- ENLACE -->
 <div align="center">
 
-### [multi-jade-volleyball-mechanisms.trycloudflare.com](https://multi-jade-volleyball-mechanisms.trycloudflare.com)
+### [hose-combines-features-advantage.trycloudflare.com](https://hose-combines-features-advantage.trycloudflare.com)
 
 <sub>Mientras la beta no tenga dominio propio, la dirección cambia cuando se reinicia el servidor.</sub>
 
