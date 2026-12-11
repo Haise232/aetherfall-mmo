@@ -2,6 +2,7 @@ import {
   BUFFS, EMOTES, WORLD_EVENTS, START_SKILLS, equippedSkills, skillKey, skillOptions, canRankUp, freePoints, validSkills, SKILL_SLOTS, type SkillState, RARITIES, baseItem, rollRichness, FLY, GATHER, REST_AFTER_HIT, REST_REGEN, SEATS, SEAT_RANGE, TOWNSFOLK_SEATS, GATHER_NODES, GATHER_TOOL, FISHING, fishBiteDelay, RHYTHM, hasRhythm, rhythmAt, GATHER_RARE_XP, GATHER_XP, ITEMS, RARE_GATHER, gatherOfJob, gatherTime, rollGather, MOB, MOB_IDS, MOB_SPAWN_POINTS, mobOf, type MobId, NPCS, PLAYER, QUESTS, SPAWN_POINT, TALK_RANGE, TICK_MS, blessedLook, classOf, clampXZ, clampFlyY, DEEP_SPAWN, HIGHLANDS_X, DEEP_REGION_X, inIslesRegion, PORT_SPAWN, gateAt, TRAVEL_COOLDOWN, type TravelGate, isBoat, type BoatId, BOAT_BOW, BOAT_BEAM, boatFits, SHOPS, SHOP_RANGE, fishPrice, RODS, bestRod, hasTool, DEEP_ROD_TIER, dist, inSafeZone, jobOf, jobXpForNext, npcOf, playerStats, questOf, resumeMain, questLock, questDone, turnInOf, offersOf, MAX_SIDE_QUESTS, type QuestDef, resolveCollisions, skillsOf, MOUNTS, mountOf, SWIM, inWater, LAKE, MARKET_RANGE, DRAGON, DRAGON_LAIR, type MountId, MARKET_RATE_MS, isTradable, passiveOf, stepMover, validLook, xpForNext, VIEW_RADIUS,
   DODGE, COMBO, dodgeStep, inTeleZone, type MobDef, type TeleZone,
   ARCANE_BONUS, BURN, CHAIN, SLOW, FX_BURN, FX_SLOW, burnTickDmg, chainTargets, elementOf, type ElementId,
+  castTime, epicOf, epicRadius,
   shipPoses, aboardShip, carryPoint, shipTurn, shipConstrain, type ShipPose,
 } from "@mmorpg/shared";
 import type { CharStore } from "./store";
@@ -74,6 +75,9 @@ interface Ent extends Mover {
   // Elementos (ver elements.ts y docs/adr/002-combate.md, «Habilidades y elementos»)
   burn: { from: number; dmg: number; left: number; t: number } | null; // quemadura: quién, daño por tic, tics que quedan y s hasta el siguiente
   slow: number; // s de ralentización que quedan (escarcha; solo criaturas; no corren mientras está aturdida)
+  // Definitivas épicas (ver epic.ts): conjuro en curso (se rompe si te mueves) y arrastre de un torbellino (criaturas)
+  chant: { slot: number; sk: SkillDef; key: string; left: number; x: number; z: number } | null;
+  pull: { x: number; z: number; left: number } | null;
 }
 
 const INPUT_TIMEOUT_TICKS = 20; // si el cliente deja de enviar entrada (latido cada 200 ms), se detiene: 1 s aguanta el jitter
@@ -143,7 +147,7 @@ export class Zone {
       xp: 0, coins: 0, inv: {}, equip: {}, skillCd: [0, 0, 0, 0], skills: START_SKILLS(), account: null, authBusy: false, acc: null, lastAuthMs: 0, stun: 0, sel: null, quest: "guild", questCount: 0, completedQuests: [], sides: [], jobLevel: 1, jobXp: 0, buff: null, buffLeft: 0, named: false, persistent: false,
       ix: 0, iz: 0, mx: 0, mz: 0, mk: 0, lastInput: 0, lastJump: -100, ry: 0, swim: false, boat: null, travelCd: 0, lastShop: 0, fly: false, y: 0, iy: 0, regenAcc: 0, gather: null, rtt: 0, skinned: false, pose: null, seat: null, poseRy: 0, lastHit: -1e9, restAcc: 0, mounts: [], mountSel: null, breathCd: DRAGON.breath.every,
       dodge: null, dodgeCd: 0, iframe: 0, combo: { tgt: null, n: 0, moveT: 0, last: 0 }, spCd: 0, tele: null, dash: null, fleeT: 0, fled: false, strafe: 0, strafeT: 0,
-      burn: null, slow: 0,
+      burn: null, slow: 0, chant: null, pull: null,
     };
     this.ents.set(e.id, e);
     return e;
@@ -487,7 +491,8 @@ export class Zone {
           const f = Math.max(p.mk, Math.min(1, (performance.now() - this.stepAt) / TICK_MS));
           p.mx += p.ix * (f - p.mk); p.mz += p.iz * (f - p.mk); p.mk = f;
         }
-        p.ix = msg.dx * k; p.iz = msg.dz * k; p.ry = msg.ry; p.lastInput = this.tick;
+        if (p.chant && (msg.dx !== 0 || msg.dz !== 0)) this.breakChant(p, "El conjuro se rompe."); // moverse rompe el conjuro
+        p.ix = msg.dx * k; p.iz = msg.dz * k; p.ry = p.chant ? p.ry : msg.ry; p.lastInput = this.tick;
         p.iy = typeof msg.dy === "number" && Number.isFinite(msg.dy) ? Math.max(-1, Math.min(1, msg.dy)) : 0;
         break;
       }
@@ -502,7 +507,7 @@ export class Zone {
       case "mount":
         if (!p.persistent || p.dead || p.swim || p.boat) return; // en el agua no se monta
         p.fly = msg.on === true;
-        if (p.fly) p.target = null; // montado no se combate
+        if (p.fly) { p.target = null; this.breakChant(p); } // montado no se combate
         break;
       case "boat": {
         if (!p.persistent || p.dead) return;
@@ -547,7 +552,7 @@ export class Zone {
       }
       case "moveTo":
         if (!p.persistent || p.dead || !Number.isFinite(msg.x) || !Number.isFinite(msg.z)) return;
-        p.target = null;
+        p.target = null; this.breakChant(p, "El conjuro se rompe.");
         [p.tx, p.tz] = clampXZ(msg.x, msg.z); // validar siempre en el servidor
         break;
       case "attack": {
@@ -561,7 +566,9 @@ export class Zone {
         const slot = Number(msg.slot), eq = Number.isInteger(slot) ? equippedSkills(p.look, p.skills)[slot] : undefined;
         if (!eq || eq.rank < 1) return; // la definitiva (y cualquier habilidad) hay que aprenderla
         const sk = eq.sk;
-        if (!p.persistent || p.dead || p.fly || p.swim || p.boat || p.stun > 0 || p.skillCd[slot]! > DT) return; // un tick de margen: la tecla pulsada justo al acabar la recarga vale
+        if (!p.persistent || p.dead || p.fly || p.swim || p.boat || p.stun > 0 || p.chant || p.skillCd[slot]! > DT) return; // un tick de margen: la tecla pulsada justo al acabar la recarga vale
+        const ct = castTime(sk);
+        if (ct > 0) { this.startChant(p, slot, eq.key, sk, ct); break; } // definitiva épica: primero el conjuro
         this.lastChain = [];
         const to = this.cast(p, sk);
         if (to === false) return; // sin objetivo válido: no gasta el enfriamiento
@@ -767,13 +774,56 @@ export class Zone {
 
   // ---- Combate ----
   /** A quién puede dañar `p` ahora mismo (fuera de la ciudad, en el suelo, vivo). */
+  /** Empieza el conjuro de una definitiva épica (EPICS): el jugador se queda quieto recitando; al acabar, finishChant. */
+  private startChant(p: Ent, slot: number, key: string, sk: SkillDef, dur: number) {
+    if (sk.kind !== "heal" && sk.kind !== "buff" && inSafeZone(p.x, p.z)) { this.note(p, "Dentro de la ciudad no se combate. Sal por una puerta."); return; }
+    p.chant = { slot, sk, key, left: dur, x: p.x, z: p.z };
+    p.target = null; p.gather = null; p.tx = p.x; p.tz = p.z; p.ix = p.iz = 0; p.mx = p.mz = 0;
+    if (p.pose) this.standUp(p);
+    // lo que señala: tu objetivo si está a tiro del golpe; si no, delante de ti
+    const e = epicOf(sk), r = epicRadius(sk), sel = p.sel !== null ? this.ents.get(p.sel) : undefined;
+    let at: [number, number] | undefined;
+    if (e?.kneel || e?.roar) {
+      const ahead = e.roar ? 12 : 9;
+      at = sel && !sel.dead && dist(p.x, p.z, sel.x, sel.z) < r ? [sel.x, sel.z] : [p.x + Math.sin(p.ry) * ahead, p.z + Math.cos(p.ry) * ahead];
+      at = [Math.round(at[0] * 10) / 10, Math.round(at[1] * 10) / 10];
+    }
+    this.events.push({ e: "chant", id: p.id, slot, k: key, dur, x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10, ry: Math.round(p.ry * 100) / 100, at });
+  }
+  /** Rompe el conjuro (te moviste, te aturdieron, montaste…). */
+  private breakChant(p: Ent, why?: string) {
+    if (!p.chant) return;
+    p.chant = null;
+    this.events.push({ e: "chantEnd", id: p.id });
+    if (why) this.note(p, why);
+  }
+  /** Avanza el conjuro un tick; al acabar se lanza la habilidad como cualquier otra. */
+  private stepChant(p: Ent) {
+    const c = p.chant!;
+    if (p.dead || p.fly || p.swim || p.boat || p.stun > 0 || p.dodge || Math.hypot(p.x - c.x, p.z - c.z) > 0.6) { this.breakChant(p, p.dead ? undefined : "El conjuro se rompe."); return; }
+    if ((c.left -= DT) > 0) return;
+    p.chant = null;
+    this.lastChain = [];
+    const to = this.cast(p, c.sk);
+    if (to === false) { this.events.push({ e: "chantEnd", id: p.id }); return; } // (p. ej. ha entrado en la ciudad)
+    p.skillCd[c.slot] = c.sk.cd * (passiveOf(p.look)?.cdMult ?? 1);
+    this.events.push({ e: "cast", id: p.id, slot: c.slot, k: c.key, to: to ?? undefined });
+    const e = epicOf(c.sk);
+    if (e?.weather) this.events.push({ e: "weather", kind: e.weather, sec: e.weatherSec ?? 240, text: e.weatherMsg });
+  }
   private hostile(p: Ent, t: Ent | undefined): t is Ent {
     return !!t && t !== p && !t.dead && !t.fly && !t.boat && t.y <= 2.5 && (t.kind !== "player" || t.persistent) && !inSafeZone(t.x, t.z);
   }
   /** Ejecuta una habilidad. Devuelve el id del objetivo, null si no tiene, o false si no se pudo lanzar. */
   private cast(p: Ent, sk: SkillDef): number | null | false {
     const heal = () => {
-      const amount = Math.min(p.maxHp - p.hp, Math.round(p.maxHp * (sk.heal ?? 0)));
+      if (!sk.heal) return;
+      // curas de grupo (fuego fatuo, bendición de las olas, diluvio, La Creación): también a los jugadores cercanos
+      if (sk.radius !== undefined && (sk.kind === "heal" || sk.kind === "buff" || sk.vfx === "deluge")) {
+        for (const o of this.ents.values()) if (o.kind === "player" && o.persistent && !o.dead && dist(p.x, p.z, o.x, o.z) <= sk.radius) this.healBy(o, o.maxHp * sk.heal);
+        return;
+      }
+      const amount = Math.min(p.maxHp - p.hp, Math.round(p.maxHp * sk.heal));
       if (amount > 0) { p.hp += amount; this.events.push({ e: "heal", id: p.id, amount }); }
     };
     if (sk.kind === "heal") { heal(); return null; }
@@ -792,7 +842,9 @@ export class Zone {
     if (inSafeZone(p.x, p.z)) return false; // ciudad: sin combate
     const el = elementOf(sk);
     if (sk.kind === "aoe") {
-      for (const t of [...this.ents.values()]) if (this.hostile(p, t) && dist(p.x, p.z, t.x, t.z) <= (sk.radius ?? 0)) this.damage(p, t, sk.mult, sk.stun, true, false, { el });
+      const r = epicRadius(sk), pull = epicOf(sk)?.pull;
+      if (pull) for (const t of this.ents.values()) if (t.kind === "mob" && this.hostile(p, t) && dist(p.x, p.z, t.x, t.z) <= pull) { t.pull = { x: p.x, z: p.z, left: epicOf(sk)?.pullSec ?? 2 }; this.cancelTele(t); }
+      for (const t of [...this.ents.values()]) if (this.hostile(p, t) && dist(p.x, p.z, t.x, t.z) <= r) this.damage(p, t, sk.mult, sk.stun, true, false, { el });
       heal();
       return null;
     }
@@ -817,7 +869,7 @@ export class Zone {
     this.damage(p, t, sk.mult, sk.stun, true, false, { el });
     if (el === "lightning") { // el rayo salta a los enemigos cercanos (criaturas y jefe, nunca jugadores) con menos daño
       const cands = [...this.ents.values()].filter(o => o.kind !== "player" && this.hostile(p, o));
-      this.lastChain = chainTargets(first, cands);
+      this.lastChain = (sk.chain ?? CHAIN.jumps) > 0 ? chainTargets(first, cands, sk.chain ?? CHAIN.jumps) : [];
       for (const cid of this.lastChain) { const o = this.ents.get(cid); if (o && this.hostile(p, o)) this.damage(p, o, (sk.mult ?? 1) * CHAIN.frac, 0, true, false, { el, chain: true }); }
     }
     heal();
@@ -845,14 +897,16 @@ export class Zone {
     if (!dot && to.buff) dmg = Math.max(1, Math.round(dmg * BUFFS[to.buff].taken));
     if (!dot && pd?.taken) dmg = Math.max(1, Math.round(dmg * pd.taken));
     if (to.kind === "mob" && stun > 0) { to.stun = Math.max(to.stun, stun); this.cancelTele(to); } // aturdir corta su ataque anunciado
-    if (!dot && el === "fire") to.burn = { from: from.id, dmg: burnTickDmg(dmg), left: BURN.ticks, t: BURN.every }; // quema: no se acumula, se renueva
-    if (!dot && el === "frost" && to.kind === "mob") to.slow = SLOW.dur; // si además congela, el tiempo de ralentización espera a que se descongele
+    if (!dot && el === "fire") to.burn = pa?.burn // quema: no se acumula, se renueva (Pira viva: más larga)
+      ? { from: from.id, dmg: Math.max(1, Math.round(dmg * pa.burn)), left: Math.max(1, Math.round(pa.burnSec ?? BURN.ticks)), t: BURN.every }
+      : { from: from.id, dmg: burnTickDmg(dmg), left: BURN.ticks, t: BURN.every };
+    if (!dot && (el === "frost" || el === "water") && to.kind === "mob") to.slow = SLOW.dur; // si además congela, el tiempo de ralentización espera a que se descongele
     to.hp = Math.max(0, to.hp - dmg);
     this.events.push({ e: "hit", from: from.id, to: to.id, dmg, sk: skill || undefined, crit: crit || undefined, combo: combo || undefined, el, dot: dot || undefined, chain: o.chain || undefined });
     if (pa?.lifesteal) this.healBy(from, dmg * pa.lifesteal);
     if (to.hp > 0) return;
     if (pa?.killHeal) this.healBy(from, from.maxHp * pa.killHeal);
-    to.dead = true; this.standUp(to);
+    to.dead = true; this.standUp(to); this.breakChant(to);
     to.target = null; to.tele = null; to.dash = null; to.dodge = null; to.burn = null; to.slow = 0;
     to.respawnAt = this.tick + Math.round((to.kind === "player" ? PLAYER.respawnSec : mobOf(to.mob).respawnSec) / DT);
     this.events.push({ e: "death", id: to.id, killer: from.id });
@@ -1301,7 +1355,7 @@ export class Zone {
         if (e.kind === "boss") continue; // el cadáver del dragón se queda hasta que se retira (abajo)
         if (this.tick >= e.respawnAt) {
           e.dead = false; e.hp = e.maxHp; e.target = null; e.fly = false; e.swim = false; e.boat = null; e.y = 0; e.stun = 0; e.buff = null; e.skinned = false; e.gather = null;
-          e.tele = null; e.dash = null; e.fleeT = 0; e.fled = false; e.dodge = null; e.iframe = 0; e.combo.n = 0; e.burn = null; e.slow = 0;
+          e.tele = null; e.dash = null; e.fleeT = 0; e.fled = false; e.dodge = null; e.iframe = 0; e.combo.n = 0; e.burn = null; e.slow = 0; e.chant = null; e.pull = null;
           if (e.kind === "mob") e.spCd = mobOf(e.mob).special.cd * (0.3 + Math.random() * 0.7);
           // jugadores: en Valdoria; en Forjahonda si cayeron en las tierras del este (o bajo tierra); en Puerto Escama si fue en Aldamar
           const home = inIslesRegion(e.x) ? PORT_SPAWN : e.x > HIGHLANDS_X || e.x < DEEP_REGION_X ? DEEP_SPAWN : SPAWN_POINT;
@@ -1330,6 +1384,16 @@ export class Zone {
       }
       if (e.burn && (e.burn.t -= DT) <= 0) this.burnTick(e); // la quemadura sigue aunque esté aturdido
       if (e.dead) continue;
+      if (e.chant) this.stepChant(e); // definitiva épica: conjurando (ver startChant)
+      if (e.pull) { // arrastrada por un torbellino de fuego hacia el mago (aunque esté aturdida)
+        const pl = e.pull, d = dist(e.x, e.z, pl.x, pl.z);
+        if ((pl.left -= DT) <= 0) e.pull = null;
+        else if (d > 1.6) {
+          const st = Math.min(d - 1.6, 9 * DT);
+          [e.x, e.z] = resolveCollisions(e.x + ((pl.x - e.x) / d) * st, e.z + ((pl.z - e.z) / d) * st, mobOf(e.mob).radius, e.y);
+          e.tx = e.x; e.tz = e.z;
+        }
+      }
       if (e.stun > 0) { e.stun -= DT; e.tx = e.x; e.tz = e.z; e.dodge = null; continue; } // aturdido: ni se mueve ni ataca
       if (e.slow > 0) e.slow = Math.max(0, e.slow - DT); // (la ralentización empieza a contar al descongelarse)
       if (e.pose && this.stepRest(e)) continue; // descansando: quieto (y sin colisiones: está sobre el banco)
@@ -1361,7 +1425,7 @@ export class Zone {
       const mount = e.fly ? MOUNTS[this.mountFor(e)] : undefined; // vuelan la escoba y el dragón
       if (mount?.flies) e.y = clampFlyY(e.x, e.z, Math.max(FLY.minY, Math.min(FLY.maxY, e.y + e.iy * FLY.vSpeed * DT))); // techo bajo tierra
       else if (e.y > 0) e.y = Math.max(0, e.y - FLY.fallSpeed * DT); // al desmontar (o en montura de tierra), cae
-      const speed = stats.speed * (e.boat ? MOUNTS[e.boat].speedMult : mount ? mount.speedMult : passive?.speed ?? 1) * (e.swim ? SWIM.speedMult : 1);
+      const speed = stats.speed * (e.boat ? MOUNTS[e.boat].speedMult : mount ? mount.speedMult : (passive?.speed ?? 1) * (e.buff ? BUFFS[e.buff].speed ?? 1 : 1)) * (e.swim ? SWIM.speedMult : 1);
       const bx = e.x, bz = e.z; // antes de moverse (barcas y criaturas no pasan del agua a tierra ni al revés)
       const manual = e.ix !== 0 || e.iz !== 0; // con WASD el jugador manda; sin entrada persigue a su objetivo
       if (manual && e.kind === "player") e.combo.moveT += DT; // moverse entre golpes rompe el combo
@@ -1439,7 +1503,7 @@ export class Zone {
   private eventFor(ev: GameEvent, rid: number, seen: Map<number, unknown>): boolean {
     const near = (id: number | undefined) => id !== undefined && (id === rid || seen.has(id));
     switch (ev.e) {
-      case "chat": case "announce": return true;
+      case "chat": case "announce": case "weather": return true;
       case "loot": case "note": case "sold": case "bought": return ev.to === rid;
       case "hit": return near(ev.from) || near(ev.to);
       case "death": return near(ev.id) || near(ev.killer);

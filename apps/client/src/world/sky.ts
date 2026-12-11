@@ -112,13 +112,16 @@ export function createSky(scene: THREE.Scene, lights: SkyLights) {
   return {
     /** Hora del día en [0, 24). */
     hour: 12,
+    /** 0..1: lleva la hora hacia el mediodía (La Creación hace de día en todo el mapa). */
+    force: 0,
     /** 0 de día, 1 de noche (lo mismo que enciende farolas y ventanas): luces de noche, luciérnagas. */
     night: 0,
     /** Dirección hacia la luz que proyecta sombras (sol o luna), para colocar la luz direccional. */
     lightDir: new THREE.Vector3(0.4, 0.9, 0.26),
     /** `under`: 0 al aire libre, 1 bajo tierra (Forjahonda): sin sol, luz cálida de forja y niebla oscura y cercana. */
     update(camPos: THREE.Vector3, t: number, under = 0) {
-      const day = hasFixed ? fixed / 24 : ((Date.now() / 1000) % DAY_CYCLE_SEC) / DAY_CYCLE_SEC; // 0 = medianoche
+      let day = hasFixed ? fixed / 24 : ((Date.now() / 1000) % DAY_CYCLE_SEC) / DAY_CYCLE_SEC; // 0 = medianoche
+      if (this.force > 0) day += (0.5 - day) * Math.min(1, this.force); // La Creación: mediodía forzado (world/epic.ts)
       this.hour = day * 24;
       const a = (day - 0.25) * Math.PI * 2; // 6:00 sale, 18:00 se pone
       sunDir.set(Math.cos(a) * 0.82, Math.sin(a), 0.42).normalize();
@@ -146,6 +149,12 @@ export function createSky(scene: THREE.Scene, lights: SkyLights) {
       }
       this.night = THREE.MathUtils.smoothstep(-e, -0.12, 0.06);
       lights.setNight(this.night);
+    },
+    /** Tiñe la cúpula hacia `color` (0..1) tras `update`: tormenta, cielo rojo del infierno, luz celestial (world/weather.ts). */
+    tintDome(color: number, k: number) {
+      if (k <= 0) return;
+      ca.setHex(color);
+      uniforms.uTop.value.lerp(ca, k); uniforms.uHor.value.lerp(ca, k * 0.85); uniforms.uGlow.value.lerp(ca, k * 0.5);
     },
   };
 }

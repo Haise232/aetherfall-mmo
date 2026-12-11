@@ -1,6 +1,6 @@
 // Creación de personaje: tras dar el nombre se elige clase y, según la clase, aspecto y tono.
 import * as THREE from "three";
-import { CLASSES, TONES, type ClassDef, type LookSel } from "@mmorpg/shared";
+import { CLASSES, TONES, ULTIMATES, ULT_LEVEL, type ClassDef, type LookSel } from "@mmorpg/shared";
 import { Character, playerLook } from "../models/character";
 import { passiveIcon, skillIcon } from "./skills";
 
@@ -155,14 +155,22 @@ export function createCreator(city: string, onSubmit: (look: LookSel, changeClas
     stylesBox.innerHTML = cls.styles.map((s, k) => s.hidden ? "" :
       `<div><input type="radio" name="style" id="style-${k}" value="${k}"${k === 0 ? " checked" : ""}><label class="opt" for="style-${k}">${s.name}</label></div>`).join("");
     basicEl.textContent = cls.range ? `Ataque básico a distancia, hasta ${cls.range} m.` : "Ataque básico cuerpo a cuerpo.";
-    skillsBox.innerHTML = cls.skills.map((s, k) => `<li><kbd>${k + 1}</kbd>${skillIcon(s.kind)}<b>${s.name}</b><span>${s.desc}</span></li>`).join("")
-      + `<li class="pas"><kbd>P</kbd>${passiveIcon()}<b>${cls.passive.name} <small>(pasiva)</small></b><span>${cls.passive.desc}</span></li>`;
+    paintSkills();
     paint(true);
+  }
+  /** Habilidades, pasiva y definitiva del aspecto elegido (las escuelas de mago traen las suyas). */
+  function paintSkills() {
+    const st = cls.styles[styleI], skills = st?.skills ?? cls.skills, passive = st?.passive ?? cls.passive;
+    const ult = (st?.title && ULTIMATES[st.title]) || ULTIMATES[cls.id];
+    skillsBox.innerHTML = (st?.desc ? `<li class="pas"><b>${st.title ?? st.name}</b><span>${st.desc}</span></li>` : "")
+      + skills.map((s, k) => `<li><kbd>${k + 1}</kbd>${skillIcon(s.kind)}<b>${s.name}</b><span>${s.desc}</span></li>`).join("")
+      + (ult ? `<li><kbd>4</kbd>${skillIcon(ult.kind)}<b>${ult.name} <small>(definitiva, nivel ${ULT_LEVEL})</small></b><span>${ult.desc}</span></li>` : "")
+      + `<li class="pas"><kbd>P</kbd>${passiveIcon()}<b>${passive.name} <small>(pasiva)</small></b><span>${passive.desc}</span></li>`;
   }
   form.addEventListener("change", ev => {
     const t = ev.target as HTMLInputElement, v = Number(t.value);
     if (t.name === "cls") pickClass(v);
-    else { if (t.name === "style") styleI = v; else if (t.name === "tone") toneI = v; paint(); }
+    else { if (t.name === "style") { styleI = v; paintSkills(); } else if (t.name === "tone") toneI = v; paint(); }
   });
   form.addEventListener("submit", ev => {
     ev.preventDefault();

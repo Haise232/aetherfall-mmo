@@ -1,0 +1,965 @@
+import * as THREE from "three";
+import { ELEMENTS, EPICS, chantLine, epicKey, epicRadius, type EpicKey, type SkillDef, type WeatherKind } from "@mmorpg/shared";
+import { Character, playerLook } from "../models/character";
+import { Builder, E, Parts, TAU, Tasks, boltPts, clamp01, dispose, glowMat, lerp, matsOf, noise, polyTube, rnd, rr, smooth, solidMat } from "./epicKit";
+import type { Weather } from "./weather";
+
+// Definitivas épicas (portadas del cliente Godot, scripts/main.gd): el conjuro con su recitado, la postura y la cámara
+// de cine, y el golpe de cada una. El servidor lleva el conjuro (evento «chant»), lo rompe si te mueves («chantEnd») y
+// al acabar manda el «cast» de siempre; aquí solo se dibuja (también lo que lanzan los demás jugadores).
+//  · El Purgatorio (Mago de Fuego): el rey del infierno sube de una sima en su trono y entrega su fuego; anillos de
+//    pilares de llamas, muros de fuego, lluvia de meteoros y el cielo rojo.
+//  · Ecatombe (Mago de Rayo): un remolino de nubes con un ojo de luz se forma sobre el mago; cae un rayo colosal,
+//    la descarga corre por el suelo y llueven rayos sobre el campo.
+//  · Era de hielo (Mago de Hielo): el suelo se congela, brota un glaciar y oleadas de picos de hielo; ventisca.
+//  · Tsunami (Mago de Agua): el agua brota y gira alrededor del mago; una ola gigante barre el círculo y lo inunda.
+//  · Espada del Juicio (Paladín): de rodillas reza, el cielo se abre sobre el pecador y cae una espada de luz colosal.
+//  · Prisión de Yggdrasil (Bárbaro): ruge mientras crece el árbol del mundo; sus raíces arrastran a los enemigos a
+//    una cárcel bajo tierra.
+//  · La Creación (Mago de la Luz): el mago levita y tiende la mano; del cielo baja el Creador hasta casi rozarle el
+//    dedo… y se hace de día en todo el mapa.
+// Sin luces reales (cada PointLight nueva recompila los materiales): todo el brillo es aditivo y emisivo.
+
+const STORM_Y = 75, CREATION_LEV = 2.2, CREATION_HOLD = 5;
+const GOLD = 0xffe08c;
+const HUD_IDS = ["me", "minimap", "chat", "panel", "topbar", "target", "quest", "worldev", "district", "prompt", "crosshair", "interact", "toast", "shipinfo", "info", "gatherbar", "hitdir"];
+
+export interface EpicActor { pos: THREE.Vector3; ry: number; char?: Character }
+export interface EpicDeps {
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  /** Personaje que lanza (posición de los pies, hacia dónde mira y su modelo). */
+  actor(id: number): EpicActor | undefined;
+  /** Enemigos (criaturas) a menos de `r` m de (x, z). */
+  foes(x: number, z: number, r: number): { id: number; pos: THREE.Vector3 }[];
+  /** Hunde (y < 0) o devuelve (0) el dibujo de una criatura (raíces de Yggdrasil). */
+  sink(id: number, y: number): void;
+  shake(a: number): void;
+  flash(a: number): void;
+  log(text: string, color: string): void;
+  bubble(id: number, text: string): void;
+  myId(): number;
+  weather: Weather;
+  sky: { force: number };
+}
+
+interface Chan {
+  id: number; key: EpicKey; sk: SkillDef; dur: number; t: number; mine: boolean;
+  c: THREE.Vector3; ry: number; at: THREE.Vector3; dir: THREE.Vector3; radius: number;
+  owner: object; circle: THREE.Group; sig: THREE.Group; said: number; nextAnim: number; motes: number;
+  king?: King; storm?: Storm; rift?: Rift; tree?: Tree; creator?: Creator; ice?: THREE.Group; water?: THREE.Group;
+}
+interface King { root: THREE.Group; throne: THREE.Group; orb: THREE.Mesh; mats: THREE.Material[]; fireOn: boolean; pr: number }
+interface Storm { root: THREE.Group; vortex: THREE.Group; funnel: THREE.Group; funMat: THREE.MeshBasicMaterial; shaft: THREE.MeshBasicMaterial; fade: THREE.Material[]; rings: THREE.Mesh[]; rain: LocalRain; t: number; alive: boolean }
+interface Rift { root: THREE.Group; fade: THREE.Material[]; motes: boolean; c: THREE.Vector3 }
+interface Tree { root: THREE.Group; tree: THREE.Group; crowns: THREE.Group[]; bark: THREE.MeshStandardMaterial; mats: THREE.MeshStandardMaterial[]; leaves: boolean; c: THREE.Vector3 }
+interface Creator { god: Character; halo: THREE.Mesh; spark: THREE.Mesh; rift: Rift; from: THREE.Vector3; gap: THREE.Vector3; u: number; leaving: boolean }
+interface LocalRain { lines: THREE.LineSegments; on: boolean; k: number; c: THREE.Vector3; half: number; vel: Float32Array }
+
+export function createEpic(d: EpicDeps) {
+  const { scene, camera } = d;
+  const root = new THREE.Group(); root.name = "epic"; scene.add(root);
+  const tasks = new Tasks(), parts = new Parts(scene);
+  const chans = new Map<number, Chan>();
+  const run = tasks.run.bind(tasks), after = tasks.after.bind(tasks);
+  const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+  /** Dirección horizontal desde p hacia la cámara (para que olas y rey se vean de frente). */
+  const toCam = (p: THREE.Vector3) => { const v = v3(camera.position.x - p.x, 0, camera.position.z - p.z); return v.lengthSq() > 0.01 ? v.normalize() : v3(0, 0, 1); };
+  const shakeAt = (p: THREE.Vector3, a: number, r: number) => { const me = d.actor(d.myId()); const k = me ? 1 - clamp01(Math.hypot(me.pos.x - p.x, me.pos.z - p.z) / r) : 0.3; if (k > 0) d.shake(a * k); };
+  /** Valor de un mod del cielo que va hacia `to` en `dur` s (desde donde esté). */
+  const modTo = (m: "storm" | "fire" | "holy", to: number, dur: number, delay = 0) => { let from = 0; run(dur, k => { if (k === 0 || from === undefined) from = d.weather.mods[m]; d.weather.mods[m] = lerp(from, to, E.inOutSine(k)); }, delay); after(delay, () => { from = d.weather.mods[m]; }); };
+  /** Desvanece materiales (opacidad a 0) y libera el objeto al final. */
+  const fadeOut = (o: THREE.Object3D, dur: number, delay = 0, mats = matsOf(o)) => {
+    const a0 = mats.map(m => m.opacity);
+    run(dur, k => mats.forEach((m, i) => { m.transparent = true; m.opacity = a0[i]! * (1 - k); }), delay, () => dispose(o));
+  };
+  /** Anillo que se expande en el suelo y se apaga (onda del golpe). */
+  const ringFx = (p: THREE.Vector3, r: number, color: number, dur = 0.45, delay = 0) => {
+    const m = new THREE.Mesh(new THREE.RingGeometry(0.86, 1, 64), glowMat(color, 0.9));
+    m.rotation.x = -Math.PI / 2; m.position.set(p.x, 0.25, p.z); m.visible = false; root.add(m);
+    run(dur, k => { m.visible = true; m.scale.setScalar(Math.max(0.01, r * E.outCubic(k))); (m.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - k); }, delay, () => dispose(m));
+  };
+  /** Chispas de un elemento en `p`. */
+  const sparks = (p: THREE.Vector3, el: keyof typeof ELEMENTS, n: number, speed: number, size: number) => {
+    const E0 = ELEMENTS[el];
+    for (let i = 0; i < n; i++) { const a = Math.random() * TAU, u = Math.random() * 2 - 1, s = speed * (0.3 + Math.random() * 0.7), h = Math.sqrt(1 - u * u); parts.g(p.x, p.y, p.z, Math.cos(a) * h * s, Math.abs(u) * s + 1, Math.sin(a) * h * s, i % 2 ? E0.glow : E0.color, size * (0.3 + Math.random() * 0.5), 0.6 + Math.random() * 0.8, { grav: 6, drag: 1.2 }); }
+  };
+  /** Polvo y cascotes de un impacto (los «destrozos» del Godot, en ligero). */
+  const impact = (p: THREE.Vector3, el: string, r: number, big: boolean) => {
+    const fire = el === "fire", frost = el === "frost", water = el === "water", light = el === "lightning";
+    const dust = frost ? 0xdcefff : water ? 0xcfe8ff : 0x8a7a62;
+    for (let i = 0; i < (big ? 26 : 10); i++) { const a = Math.random() * TAU, s = r * (1.2 + Math.random()); parts.s(p.x + Math.cos(a) * 0.4, 0.3, p.z + Math.sin(a) * 0.4, Math.cos(a) * s, 0.5 + Math.random() * 1.5, Math.sin(a) * s, dust, 0.9 * r * 0.5 + 0.4, 1.2 + Math.random() * 0.6, { grav: -0.2, drag: 2.2, grow: 1.8, alpha: 0.5 }); }
+    for (let i = 0; i < (big ? 22 : 8); i++) parts.s(p.x + rnd(r), 0.3, p.z + rnd(r), rnd(6), 4 + Math.random() * 7, rnd(6), frost ? 0xbfe6ff : 0x4d4337, 0.18 + Math.random() * 0.2, 1.1, { grav: 18, drag: 0.4 });
+    if (fire) for (let i = 0; i < (big ? 40 : 14); i++) parts.g(p.x + rnd(r), 0.3, p.z + rnd(r), rnd(2), 2 + Math.random() * 4, rnd(2), i % 2 ? 0xffb347 : 0xff5a10, 0.5 + Math.random() * 0.6, 0.6 + Math.random() * 0.4, { grav: -1.5, drag: 2, grow: 0.6 });
+    if (light) for (let i = 0; i < (big ? 30 : 12); i++) parts.g(p.x, 0.5, p.z, rnd(14), Math.random() * 7, rnd(14), 0xf4f6ff, 0.12, 0.35, { grav: 14, drag: 2 });
+    if (water) for (let i = 0; i < (big ? 40 : 16); i++) parts.g(p.x + rnd(r * 0.6), 0.4, p.z + rnd(r * 0.6), rnd(5), 5 + Math.random() * 7, rnd(5), i % 2 ? 0xbfe5ff : 0x5aa8e0, 0.25, 1, { grav: 16, drag: 0.6 });
+    if (frost) for (let i = 0; i < (big ? 24 : 10); i++) parts.g(p.x, 0.5, p.z, rnd(10), Math.random() * 5, rnd(10), 0xe6f6ff, 0.15, 0.6, { grav: 10 });
+    if (big) ringFx(p, r * 1.4, fire ? 0xff7a2a : frost ? 0xbfe6ff : water ? 0x5aa8e0 : light ? 0xc8d4ff : 0xd9cdb4, 0.6);
+  };
+
+  // ---------------- piezas compartidas ----------------
+  /** Sello: anillos, estrella de siete puntas y runas (casteo y estallido). */
+  const sigil = (radius: number, color: number, opacity = 0.9): THREE.Group => {
+    const m = glowMat(color, opacity), b = new Builder();
+    for (const f of [1, 0.93, 0.55]) b.add(new THREE.RingGeometry(radius * f - 0.16, radius * f, 72), m, [0, 0.22, 0], [-Math.PI / 2, 0, 0]);
+    const pts = 7;
+    for (let i = 0; i < pts; i++) {
+      const a0 = (TAU * i) / pts, a1 = (TAU * ((i + 3) % pts)) / pts;
+      const p0 = v3(Math.cos(a0), 0, Math.sin(a0)).multiplyScalar(radius * 0.93), p1 = v3(Math.cos(a1), 0, Math.sin(a1)).multiplyScalar(radius * 0.93);
+      b.add(new THREE.PlaneGeometry(p0.distanceTo(p1), 0.22), m, p0.clone().add(p1).multiplyScalar(0.5).setY(0.23), [-Math.PI / 2, 0, Math.atan2(-(p1.z - p0.z), p1.x - p0.x)]);
+    }
+    const runes = Math.floor(radius * 2);
+    for (let i = 0; i < runes; i++) {
+      const a = (TAU * i) / runes;
+      b.add(new THREE.PlaneGeometry(0.5, i % 2 ? 0.5 : 0.18), m, [Math.cos(a) * radius * 0.965, 0.23, Math.sin(a) * radius * 0.965], [-Math.PI / 2, 0, -a + (i % 3 === 0 ? Math.PI / 4 : 0)]);
+    }
+    return b.build();
+  };
+  /** Rayo quebrado y brillante de `a` a `b` (núcleo blanco y funda del color) que se apaga en `dur` s. */
+  const beam = (a: THREE.Vector3, b: THREE.Vector3, color: number, width = 0.1, n = 6, dur = 0.35) => {
+    const pts = boltPts(a, b, n, Math.min(1.5, a.distanceTo(b) * 0.08 + 0.2));
+    const core = new THREE.Mesh(polyTube(pts, width * 0.4), glowMat(0xffffff, 1)), sheath = new THREE.Mesh(polyTube(pts, width * 1.4), glowMat(color, 0.6));
+    const g = new THREE.Group(); g.add(core, sheath); root.add(g);
+    fadeOut(g, dur);
+  };
+  /** Rayo colosal con ramificaciones (sc = 1 el principal; menor, los secundarios). */
+  const megaBolt = (top: THREE.Vector3, bottom: THREE.Vector3, glow: number, sc = 1) => {
+    const g = new THREE.Group(); root.add(g);
+    const core = glowMat(0xffffff, 1), sheath = glowMat(glow, 0.55), halo = glowMat(glow, 0.2);
+    const pts = boltPts(top, bottom, Math.max(8, Math.floor(top.distanceTo(bottom) / 3)), 4.5 * sc);
+    g.add(new THREE.Mesh(polyTube(pts, 1.1 * sc), core), new THREE.Mesh(polyTube(pts, 3 * sc), sheath));
+    if (sc >= 0.8) g.add(new THREE.Mesh(polyTube(pts, 7.5 * sc), halo));
+    for (let k = 0; k < (sc >= 0.8 ? 9 : 3); k++) {
+      const st = pts[3 + Math.floor(Math.random() * Math.max(1, pts.length - 7))]!, dv = v3(rnd(2), -rr(0.2, 0.8), rnd(2)).normalize();
+      const en = st.clone().add(dv.multiplyScalar(rr(14, 32) * sc)); en.y = Math.max(en.y, 0.4);
+      const bp = boltPts(st, en, 7, 2.2 * sc);
+      g.add(new THREE.Mesh(polyTube(bp, 0.35 * sc), core), new THREE.Mesh(polyTube(bp, 1.1 * sc), sheath));
+    }
+    const f = 0.4 + sc * 0.6;
+    run(1.5 * f, k => { core.opacity = Math.max(0, 1 - k / (0.2 / f + 0.001)); sheath.opacity = 0.55 * Math.max(0, 1 - k * 1.6); halo.opacity = 0.2 * (1 - k); }, 0, () => dispose(g));
+  };
+  /** Explosión de luz: esfera que se hincha, columna hasta el cielo y anillo. */
+  const lightExplosion = (at: THREE.Vector3, radius: number, gold = GOLD) => {
+    const g = new THREE.Group(); g.position.copy(at); root.add(g);
+    const sm = glowMat(0xfff7d9, 0.9), cm = glowMat(0xfff2cc, 0.8);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), sm); ball.scale.setScalar(2); g.add(ball);
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(3, 9, 140, 24, 1, true), cm); col.position.y = 70; col.scale.set(0.2, 1, 0.2); g.add(col);
+    run(1.4, k => {
+      ball.scale.setScalar(2 + (radius * 1.4 - 2) * E.outExpo(clamp01(k / 0.5))); sm.opacity = 0.9 * (1 - E.inQuad(clamp01(k / 0.8)));
+      const c = clamp01(k / 0.18); col.scale.set(lerp(0.2, 1.4, E.outQuad(c)), 1, lerp(0.2, 1.4, E.outQuad(c))); cm.opacity = 0.8 * (1 - clamp01((k - 0.14) / 0.86));
+    }, 0, () => dispose(g));
+    ringFx(at, radius * 1.3, gold, 0.7);
+    d.flash(1);
+  };
+  /** Lluvia local (segmentos) sobre un cuadrado de lado 2·half alrededor de c. */
+  const localRain = (c: THREE.Vector3, half: number, n = 700): LocalRain => {
+    const pos = new Float32Array(n * 6), vel = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const x = c.x + rnd(half * 2), y = Math.random() * 48, z = c.z + rnd(half * 2); pos.set([x, y, z, x + 0.1, y + 0.7, z], i * 6); vel[i] = 22 + Math.random() * 8; }
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+    const lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xa6c7f2, transparent: true, opacity: 0, depthWrite: false })); lines.frustumCulled = false; root.add(lines);
+    const r: LocalRain = { lines, on: false, k: 0, c: c.clone(), half, vel };
+    rains.add(r); return r;
+  };
+  const rains = new Set<LocalRain>();
+  const stepRain = (r: LocalRain, dt: number) => {
+    r.k = clamp01(r.k + (r.on ? dt : -dt / 1.5)); (r.lines.material as THREE.LineBasicMaterial).opacity = 0.55 * r.k;
+    if (!r.on && r.k === 0) { rains.delete(r); dispose(r.lines); return; }
+    const a = r.lines.geometry.getAttribute("position") as THREE.BufferAttribute, p = a.array as Float32Array;
+    for (let i = 0; i < r.vel.length; i++) {
+      const j = i * 6; let y = p[j + 1]! - r.vel[i]! * dt, x = p[j]!, z = p[j + 2]!;
+      if (y < 0) { y = 44 + Math.random() * 6; x = r.c.x + rnd(r.half * 2); z = r.c.z + rnd(r.half * 2); }
+      p[j] = x; p[j + 1] = y; p[j + 2] = z; p[j + 3] = x + 0.1; p[j + 4] = y + 0.7; p[j + 5] = z;
+    }
+    a.needsUpdate = true;
+  };
+  /** Bola de nube low-poly (tormenta, cielo del juicio, copas del árbol). */
+  const puffGeo = new THREE.IcosahedronGeometry(1, 1); puffGeo.userData.keep = true;
+
+  // ================= El Purgatorio =================
+  /** Casteo: la tierra se agrieta y se hunde delante del mago, se abre una sima de lava y sube el rey en su trono. */
+  const hellKing = (center: THREE.Vector3, ct: number): King => {
+    const kdir = toCam(center).negate(), PR = 15;
+    const g = new THREE.Group(); g.position.copy(center).addScaledVector(kdir, 30); g.position.y = 0;
+    g.rotation.y = Math.atan2(-kdir.x, -kdir.z); root.add(g); // +Z hacia el mago
+    const lava = new THREE.MeshBasicMaterial({ color: 0xff6a14, map: noise(3, 3), transparent: true }), dark = solidMat(0x140808, { rough: 1 });
+    const rock = solidMat(0x52453a, { rough: 1 }), grass = solidMat(0x6bb34d);
+    // grietas de lava
+    for (let i = 0; i < 12; i++) {
+      const a = (TAU * i) / 12 + Math.random() * 0.3, c = new THREE.Mesh(new THREE.BoxGeometry(rr(8, 16), 0.1, rr(0.6, 1.4)), lava);
+      c.position.set(Math.cos(a) * (PR + 3), 0.12, Math.sin(a) * (PR + 3)); c.rotation.y = -a; c.scale.x = 0.01; g.add(c);
+      run(ct * 0.25, k => { c.scale.x = Math.max(0.01, E.outQuad(k)); });
+    }
+    // losas que se inclinan y caen a la sima
+    for (let i = 0; i < 16; i++) {
+      const a = (TAU * i) / 16, s = new THREE.Group();
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(PR * 0.42, 1.6, PR * 0.55), rock), top = new THREE.Mesh(new THREE.BoxGeometry(PR * 0.42, 0.2, PR * 0.55), grass);
+      top.position.y = 0.85; s.add(slab, top); s.position.set(Math.cos(a) * PR * 0.7, -0.7, Math.sin(a) * PR * 0.7); s.rotation.y = -a + Math.PI / 2; g.add(s);
+      const tilt = rr(0.6, 1.1) * (i % 2 ? -1 : 1);
+      run(0.9, k => { s.rotation.x = tilt * E.inQuad(clamp01(k / 0.66)); s.position.y = lerp(-0.7, -22, E.inQuad(k)); }, ct * 0.18 + Math.random() * ct * 0.1, () => { s.visible = false; });
+    }
+    // borde de la sima y lava al fondo
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(PR + 1, 1.5, 6, 32), dark); rim.rotation.x = -Math.PI / 2; rim.position.y = 0.1; rim.scale.set(0.01, 0.01, 0.5); g.add(rim);
+    run(0.5, k => { const s = Math.max(0.01, k); rim.scale.set(s, s, 0.5); }, ct * 0.25);
+    const pool = new THREE.Mesh(new THREE.CircleGeometry(PR, 40), lava); pool.rotation.x = -Math.PI / 2; pool.position.y = 0.15; pool.scale.setScalar(0.01); g.add(pool);
+    run(0.6, k => { pool.scale.setScalar(Math.max(0.01, E.outQuad(k))); }, ct * 0.3);
+    // el trono y el rey
+    const throne = new THREE.Group(); throne.position.y = -40; g.add(throne);
+    const stone = solidMat(0x291f21, { emissive: 0x991f05, ei: 0.35, rough: 0.6 }), gold = solidMat(0xd98c26, { emissive: 0xff660d, ei: 0.8, metal: 0.8, rough: 0.3 });
+    const body = solidMat(0x730f0d, { emissive: 0xe6330a, ei: 0.45, map: noise(2, 2), rough: 0.7 }), armor = solidMat(0x1f1a1f, { metal: 0.6, rough: 0.35 });
+    const fireM = glowMat(0xff8c1a, 0.95), eyeM = glowMat(0xfff299, 1);
+    const box = (x: number, y: number, z: number) => new THREE.BoxGeometry(x, y, z), cone = (r: number, h: number, s = 6) => new THREE.ConeGeometry(r, h, s);
+    const bt = new Builder();
+    bt.add(box(24, 4, 20), stone, [0, 2, 0]).add(box(20, 2, 4), stone, [0, 1, 11]).add(box(16, 6, 12), stone, [0, 7, -1]).add(box(18, 34, 3), stone, [0, 21, -7]);
+    for (let i = 0; i < 7; i++) { const x = lerp(-8, 8, i / 6), h = 10 - Math.abs(x) * 0.6; bt.add(cone(1.3, h), i === 3 ? gold : stone, [x, 38 + h * 0.5, -7]); }
+    for (const sx of [-1, 1]) {
+      bt.add(box(3, 4, 12), stone, [sx * 9.5, 12, -1]).add(new THREE.SphereGeometry(1.5, 8, 6), gold, [sx * 9.5, 15, 4.5], undefined, [1, 0.87, 1]).add(cone(1.2, 14), stone, [sx * 11, 30, -6], [0, 0, -sx * 0.3]);
+    }
+    bt.add(box(14, 0.4, 0.4), gold, [0, 36, -5.4]);
+    // el rey sentado
+    bt.add(new THREE.CylinderGeometry(6, 4.2, 14, 8), body, [0, 17, -2], undefined, [1, 1, 0.7]).add(box(10, 7, 6), armor, [0, 21, -0.8]);
+    bt.add(new THREE.TorusGeometry(4.45, 0.45, 6, 16), gold, [0, 11.5, -2], [Math.PI / 2, 0, 0], [1, 0.75, 1]);
+    for (const sx of [-1, 1]) {
+      bt.add(box(3.6, 3.6, 10), body, [sx * 3, 11.5, 3]).add(box(3.2, 9, 3.2), body, [sx * 3, 7.5, 7.5]).add(box(3.8, 2.4, 5), armor, [sx * 3, 4.2, 8.5]);
+      bt.add(new THREE.SphereGeometry(3.4, 8, 6), armor, [sx * 7.2, 23.5, -1.5], undefined, [1, 0.6, 1]).add(cone(0.9, 4, 5), gold, [sx * 8.5, 26.5, -1.5], [0, 0, -sx * 0.6]);
+    }
+    bt.add(box(3, 9, 3), body, [8.2, 17.5, -1.5], [0.3, 0, 0]).add(box(3, 3, 8), body, [9.2, 13.5, 2.5]);
+    const king = bt.build(); throne.add(king);
+    const head = new THREE.Group(); head.position.set(0, 28, -1); throne.add(head);
+    const hb = new Builder();
+    hb.add(new THREE.SphereGeometry(3.6, 8, 5), body, [0, 0, 0], undefined, [1, 0.89, 1]).add(box(4.6, 2.2, 2.6), body, [0, -2.4, 1.6]);
+    for (const sx of [-1, 1]) {
+      hb.add(new THREE.SphereGeometry(0.6, 6, 4), eyeM, [sx * 1.4, 0.4, 3.2], undefined, [1.5, 0.55, 0.5]);
+      hb.add(cone(1.1, 9), armor, [sx * 3.8, 4.5, -0.5], [0.3, 0, -sx * 0.8]).add(cone(0.6, 4), fireM, [sx * 7.2, 8.2, -1.6], [0, 0, sx * 0.2]);
+    }
+    for (let i = 0; i < 7; i++) { const a = lerp(-1.2, 1.2, i / 6); hb.add(cone(0.55, 3 + (i === 3 ? 2 : 0), 4), fireM, [Math.sin(a) * 3, 3.4 + Math.cos(a) * 0.4, Math.cos(a) - 0.5], [0, 0, -a * 0.4]); }
+    hb.add(box(7, 0.6, 7), gold, [0, 2.8, -0.4], undefined, [1, 1, 0.8]);
+    head.add(hb.build()); head.rotation.x = 0.5;
+    // brazo del pacto con el orbe de fuego
+    const arm = new THREE.Group(); arm.position.set(-8, 22, -1.5); throne.add(arm);
+    const ab = new Builder(); ab.add(box(3.2, 10, 3.2), body, [0, -5, 0]).add(new THREE.SphereGeometry(2, 8, 6), body, [0, -10.5, 0], undefined, [1, 0.6, 1]); arm.add(ab.build());
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(1.4, 12, 8), eyeM); orb.position.y = -12.3; orb.scale.setScalar(0.001); arm.add(orb);
+    arm.rotation.set(0.35, 0, -0.15);
+    // secuencia: el trono sube de la sima, el rey alza la cabeza y tiende la mano
+    run(ct * 0.4, k => { throne.position.y = lerp(-40, -2, E.outCubic(k)); d.shake(0.3 * (1 - 0.6 * k)); }, ct * 0.3);
+    run(ct * 0.12, k => { head.rotation.x = lerp(0.5, -0.1, k); }, ct * 0.7);
+    run(ct * 0.18, k => { const e = E.inOutSine(k); arm.rotation.set(lerp(0.35, 1.25, e), 0, lerp(-0.15, -0.05, e)); orb.scale.setScalar(Math.max(0.001, 1.8 * k)); }, ct * 0.82);
+    lava.map!.repeat.set(3, 3);
+    const K: King = { root: g, throne, orb, mats: [lava, dark, rock, grass, stone, gold, body, armor, fireM, eyeM], fireOn: false, pr: PR };
+    after(ct * 0.3, () => { K.fireOn = true; });
+    run(ct + 30, (_k, dt) => { lava.map!.offset.x += dt * 0.05; lava.map!.offset.y += dt * 0.03; if (K.fireOn) emitPit(K, dt); }, 0, undefined, g);
+    return K;
+  };
+  const kp = v3();
+  const emitPit = (K: King, dt: number) => {
+    const n = Math.round(dt * 90 + Math.random());
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * TAU, r = K.pr * rr(0.6, 1);
+      K.root.localToWorld(kp.set(Math.cos(a) * r, 0.4, Math.sin(a) * r));
+      parts.g(kp.x, kp.y, kp.z, rnd(1), rr(6, 14), rnd(1), Math.random() < 0.5 ? 0xffa040 : 0xff5a10, rr(1.2, 3), rr(1.2, 1.8), { grav: -1, drag: 1.2, grow: -0.3 });
+    }
+    // capa de llamas detrás del rey
+    if (K.throne.position.y > -30) for (let i = 0; i < n; i++) { K.throne.localToWorld(kp.set(rnd(18), 12 + rnd(20), -6 + rnd(4))); parts.g(kp.x, kp.y, kp.z, rnd(1), rr(3, 7), rnd(1), Math.random() < 0.5 ? 0xffa040 : 0xff5a10, rr(1, 2.4), 1.4, { grav: -1, drag: 1.5, grow: -0.3 }); }
+  };
+  /** Final del pacto: el rey entrega el fuego al mago, se hunde con su trono y la sima se cierra. */
+  const kingRelease = (K: King, mage: THREE.Vector3 | null, ok: boolean) => {
+    if (ok && mage) {
+      const from = K.orb.getWorldPosition(v3());
+      beam(from, mage.clone().setY(1.5), 0xff8020, 0.9, 10, 0.6); beam(from, mage.clone().setY(1), 0xffa040, 0.5, 8, 0.5);
+      d.flash(0.5); shakeAt(mage, 0.8, 60);
+    }
+    const y0 = K.throne.position.y;
+    run(1.6, k => { K.throne.position.y = lerp(y0, -45, E.inCubic(k)); }, ok ? 1.2 : 0, () => { K.fireOn = false; });
+    fadeOut(K.root, 1.5, ok ? 1.3 : 0.1, K.mats);
+    after((ok ? 1.3 : 0.1) + 1.6, () => tasks.cancel(K.root));
+  };
+  /** El golpe del Purgatorio: columna y anillos de pilares de fuego, muros giratorios, ceniza roja y meteoros. */
+  const purgatory = (p: THREE.Vector3, radius: number) => {
+    const c = v3(p.x, 0, p.z), g = new THREE.Group(); g.position.copy(c); root.add(g);
+    const flame = (a: number, rx = 2, color = 0xff6b14) => { const t = noise(rx, 1); return glowMat(color, a, true, t); };
+    const mats: THREE.MeshBasicMaterial[] = [];
+    // 1) columna central
+    const colM = flame(0.85, 2, 0xffbf59); mats.push(colM);
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(4, 9, 120, 20, 1, true), colM); pillar.position.y = 60; pillar.scale.set(0.2, 0.01, 0.2); g.add(pillar);
+    run(1.4, k => { if (k < 0.14) { const e = E.outQuad(k / 0.14); pillar.scale.set(lerp(0.2, 1, e), lerp(0.01, 1, e), lerp(0.2, 1, e)); } else if (k > 0.5) { const e = E.inQuad((k - 0.5) / 0.5); pillar.scale.set(lerp(1, 0.05, e), lerp(1, 1.2, e), lerp(1, 0.05, e)); } }, 0, () => { pillar.visible = false; });
+    impact(c, "fire", 5, true); shakeAt(c, 0.95, radius * 3);
+    // 2) sello ardiente
+    const sig = sigil(radius, 0xffa040); g.add(sig);
+    run(5, k => { sig.rotation.y = Math.PI * k; });
+    // 3) anillos de pilares de fuego hacia fuera
+    const pm = flame(0.7); mats.push(pm);
+    const coneG = new THREE.ConeGeometry(1, 1, 10, 1, true); coneG.translate(0, 0.5, 0);
+    for (let kk = 1; kk <= 4; kk++) {
+      const rk = (radius * kk) / 4, n = 5 + kk * 4;
+      after(0.15 + kk * 0.2, () => {
+        ringFx(c, rk, 0xffd27a, 0.5); shakeAt(c, 0.35, radius * 3);
+        for (let i = 0; i < n; i++) {
+          const a = (TAU * i) / n + kk * 0.3, pp = v3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(rk * rr(0.9, 1.05));
+          const mi = new THREE.Mesh(coneG, pm); mi.userData.shared = true; mi.position.copy(pp); g.add(mi);
+          const hh = rr(9, 18) * (1.2 - kk * 0.1), w = rr(1.4, 2.6), hold = rr(0.4, 0.9);
+          run(0.18 + hold + 0.5, (k, _dt) => {
+            const t = k * (0.18 + hold + 0.5);
+            if (t < 0.18) { const e = E.outBack(t / 0.18); mi.scale.set(w, Math.max(0.05, hh * e), w); }
+            else if (t > 0.18 + hold) { const e = E.inQuad((t - 0.18 - hold) / 0.5); mi.scale.set(lerp(w, w * 0.3, e), lerp(hh, 0.1, e), lerp(w, w * 0.3, e)); }
+          }, 0, () => mi.removeFromParent());
+          if (i % 4 === 0) impact(c.clone().add(pp), "fire", 1.8, false);
+        }
+      });
+    }
+    // 4) muros de fuego que giran (exterior e interior) y techo de ceniza roja
+    const wm = flame(0.55, 8); mats.push(wm);
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.02, radius, 42, 48, 1, true), wm); wall.position.y = 21; wall.scale.y = 0.01; g.add(wall);
+    const wm2 = flame(0.4, 5); mats.push(wm2);
+    const wall2 = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.45, radius * 0.7, 80, 40, 1, true), wm2); wall2.position.y = 40; wall2.scale.y = 0.01; g.add(wall2);
+    run(0.4, k => { wall.scale.y = Math.max(0.01, E.outBack(k)); }, 0.9);
+    run(0.9, k => { wall2.scale.y = Math.max(0.01, E.outQuad(k)); }, 0.3);
+    const ashM = glowMat(0x380f0d, 0, false, noise(4, 4));
+    const ash = new THREE.Mesh(new THREE.SphereGeometry(radius * 3.2, 40, 10), ashM); ash.scale.y = 11 / (radius * 3.2); ash.position.y = 85; g.add(ash);
+    run(1, k => { ashM.opacity = 0.38 * k; });
+    // 5) lluvia de meteoros
+    for (let i = 0; i < 14; i++) { const a = Math.random() * TAU, tgt = c.clone().add(v3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(radius * Math.sqrt(Math.random()) * 0.95)); after(0.5 + Math.random() * 2.2, () => meteor(tgt)); }
+    // llamas que suben de todo el círculo y texturas que corren
+    let rise = true;
+    run(7, (_k, dt) => {
+      for (const [i, m] of mats.entries()) { m.map!.offset.x += dt * 0.3 * (i % 2 ? -1 : 1); m.map!.offset.y -= dt * 1.6; }
+      wall.rotation.y += dt * 0.8; wall2.rotation.y -= dt * 1.3; ash.rotation.y += dt * 0.1; ashM.map!.offset.x += dt * 0.04;
+      if (rise) for (let i = 0; i < Math.round(dt * 110); i++) { const a = Math.random() * TAU, r = rr(0.5, radius); parts.g(c.x + Math.cos(a) * r, 0.3, c.z + Math.sin(a) * r, 0, rr(6, 15), 0, Math.random() < 0.5 ? 0xffa040 : 0xff5a10, rr(1.2, 2.6), rr(1.2, 1.6), { grav: -1, drag: 1, grow: -0.4 }); }
+    });
+    after(4.2, () => {
+      rise = false;
+      const a0 = mats.map(m => m.opacity);
+      run(1.8, k => {
+        const e = E.inQuad(clamp01(k / 0.45)); wall.scale.set(1.05, Math.max(0.01, 1 - e), 1.05); wall2.scale.set(1.05, Math.max(0.01, 1 - e), 1.05);
+        mats.forEach((m, i) => { m.opacity = a0[i]! * (1 - clamp01(k / 0.66)); }); ashM.opacity = 0.38 * (1 - k); sig.scale.y = Math.max(0.01, 1 - clamp01(k / 0.66));
+        matsOf(sig).forEach(m => { m.opacity = 0.9 * (1 - k); });
+      }, 0, () => after(1.5, () => dispose(g)));
+      modTo("fire", 0, 2.2);
+    });
+  };
+  /** Meteoro: cae del cielo con estela de fuego y revienta. */
+  const meteor = (target: THREE.Vector3) => {
+    const start = target.clone().add(v3(rnd(60), 95, rnd(60))), m = new THREE.Mesh(new THREE.SphereGeometry(2, 8, 5), glowMat(0xff8030, 1)); m.position.copy(start); root.add(m);
+    run(0.9, k => {
+      m.position.lerpVectors(start, target, E.inQuad(k));
+      for (let i = 0; i < 6; i++) parts.g(m.position.x + rnd(1.5), m.position.y + rnd(1.5), m.position.z + rnd(1.5), rnd(2), 2, rnd(2), i % 2 ? 0xffb347 : 0xff5a10, rr(1, 2.2), 0.5, { grav: -1, drag: 2, grow: -0.4 });
+      if (Math.random() < 0.5) parts.s(m.position.x, m.position.y, m.position.z, rnd(1), 0.5, rnd(1), 0x4a403a, 2.2, 1.2, { grav: -0.3, drag: 1.5, grow: 1.4, alpha: 0.3 });
+    }, 0, () => { dispose(m); ringFx(target, 7, 0xffd27a, 0.5); impact(target, "fire", 3.4, false); shakeAt(target, 0.25, 40); });
+  };
+
+  // ================= Ecatombe =================
+  /** Tormenta sobre el mago: remolino de nubes oscuras con un ojo de luz, embudo, haz, relámpagos dentro y lluvia. */
+  const stormClouds = (center: THREE.Vector3, radius: number, grow: number): Storm => {
+    const g = new THREE.Group(); g.position.set(center.x, 0, center.z); root.add(g);
+    const vortex = new THREE.Group(); vortex.position.y = STORM_Y; g.add(vortex);
+    const shades = [0x1a1c2b, 0x333854, 0x5c6694, 0x99ade6, 0xd9ebff];
+    const cm = shades.map(s => { const m = new THREE.MeshStandardMaterial({ color: s, emissive: s, emissiveIntensity: 0.6, roughness: 1, flatShading: true, transparent: true, opacity: 0 }); return m; });
+    const xf: THREE.Matrix4[][] = shades.map(() => []);
+    const arms = 5, per = 26, span = radius * 3.4, q = new THREE.Quaternion(), e = new THREE.Euler();
+    for (let layer = 0; layer < 3; layer++) for (let a = 0; a < arms; a++) for (let i = 0; i < per; i++) {
+      const t = i / per, ang = (TAU * a) / arms + t * 4.6 + layer * 0.5 + rnd(0.3), r = 14 + t * span + rnd(6);
+      const sz = (10 + t * 22) * rr(0.8, 1.3) * (layer === 1 ? 1 : 0.8), y = -t * 12 + (layer - 1) * sz * 0.5 + rnd(4);
+      const lit = clamp01(1 - r / (span * 0.75)), band = Math.max(0, Math.min(4, Math.floor(lit * 2.8) + (layer === 2 ? 1 : 0) - (layer === 0 ? 1 : 0)));
+      xf[band]!.push(new THREE.Matrix4().compose(v3(Math.cos(ang) * r, y, Math.sin(ang) * r), q.setFromEuler(e.set(0, Math.random() * TAU, 0)), v3(sz, sz * 0.8, sz)));
+    }
+    xf.forEach((l, b) => { if (!l.length) return; const im = new THREE.InstancedMesh(puffGeo, cm[b]!, l.length); im.userData.shared = true; l.forEach((m, j) => im.setMatrixAt(j, m)); im.frustumCulled = false; vortex.add(im); });
+    const eyeM = glowMat(0xb3d9ff, 0); const eye = new THREE.Mesh(new THREE.SphereGeometry(15, 24, 8), eyeM); eye.scale.y = 0.2; eye.position.y = -9; vortex.add(eye);
+    const rings: THREE.Mesh[] = [];
+    for (let i = 0; i < 3; i++) { const ir = 19 + i * 9, m = new THREE.Mesh(new THREE.TorusGeometry(ir + 0.8 + i * 0.3, 0.8 + i * 0.3, 6, 48), eyeM); m.rotation.x = Math.PI / 2; m.scale.z = 0.18; m.position.y = -9.5 - i; vortex.add(m); rings.push(m); }
+    const shaftM = glowMat(0xb3d9ff, 0); const shaft = new THREE.Mesh(new THREE.CylinderGeometry(11, 5, STORM_Y - 9, 24, 1, true), shaftM); shaft.position.y = (STORM_Y - 9) / 2; g.add(shaft);
+    const funM = glowMat(0x1f2438, 0, false, noise(3, 2));
+    const funnel = new THREE.Group(); funnel.position.y = STORM_Y - 4; g.add(funnel);
+    const fm = new THREE.Mesh(new THREE.CylinderGeometry(34, 5, 48, 28, 1, true), funM); fm.position.y = -24; funnel.add(fm); funnel.scale.y = 0.05;
+    const S: Storm = { root: g, vortex, funnel, funMat: funM, shaft: shaftM, fade: [...cm, eyeM, shaftM, funM], rings, rain: localRain(center, radius * 2.2), t: 0, alive: true };
+    after(grow * 0.4, () => { S.rain.on = true; });
+    vortex.scale.set(0.15, 0.5, 0.15);
+    run(grow, k => {
+      const s = lerp(0.15, 1, E.outCubic(k)); vortex.scale.set(s, lerp(0.5, 1, E.outCubic(k)), s);
+      cm.forEach(m => { m.opacity = 0.92 * clamp01(k / 0.7); }); eyeM.opacity = 0.6 * k; shaftM.opacity = 0.13 * k;
+      funM.opacity = 0.6 * clamp01((k - 0.2) / 0.8); funnel.scale.y = Math.max(0.05, E.inOutSine(clamp01(k / 0.95)));
+    });
+    modTo("storm", 1, grow);
+    run(grow + 12, (_k, dt) => {
+      if (!S.alive) return;
+      S.t += dt; const t = S.t;
+      vortex.rotation.y = -(t * 0.25 + t * t * 0.06);
+      rings.forEach((r, i) => { r.rotation.z = t * (2.5 + i) * (i % 2 ? -1 : 1); });
+      funM.map!.offset.x += dt * 0.35; funM.map!.offset.y -= dt * 0.5;
+      shaftM.color.setHex(0xb3d9ff).multiplyScalar(1 + 0.8 * Math.sin(t * 23) * Math.sin(t * 7));
+    }, 0, undefined, g);
+    // relámpagos dentro de las nubes, que las iluminan por dentro
+    for (let i = 0; i < Math.floor(grow * 4); i++) after(grow * 0.2 + Math.random() * grow * 0.8, () => {
+      if (!S.alive) return;
+      const a = Math.random() * TAU, r1 = rr(10, radius * 2.6), p0 = v3(g.position.x + Math.cos(a) * r1, STORM_Y - 4, g.position.z + Math.sin(a) * r1);
+      beam(p0, p0.clone().add(v3(rnd(52), rr(-22, -4), rnd(52))), 0xbfe0ff, 0.9, 9, 0.4); d.flash(0.1);
+    });
+    return S;
+  };
+  /** Disipa la tormenta (nubes, lluvia, ojo y cielo oscuro) y la borra. */
+  const stormFade = (S: Storm, wait: number) => {
+    after(wait, () => {
+      S.rain.on = false;
+      const a0 = S.fade.map(m => m.opacity);
+      run(2.2, k => S.fade.forEach((m, i) => { m.opacity = a0[i]! * (1 - k); }), 0, () => { S.alive = false; tasks.cancel(S.root); dispose(S.root); });
+      modTo("storm", 0, 3);
+    });
+  };
+  /** Del ojo de la tormenta baja un rayo colosal, la descarga corre por el suelo y llueven rayos sobre el campo. */
+  const ecatombe = (p: THREE.Vector3, radius: number, S0: Storm | undefined) => {
+    const c = v3(p.x, 0, p.z), S = S0 ?? stormClouds(c, radius, 0.6), top = c.clone().setY(STORM_Y - 10), col = ELEMENTS.lightning.color, glow = 0xdde8ff;
+    const f0 = S.funMat.opacity;
+    run(0.7, k => { S.funnel.scale.y = Math.max(0.05, 1 - k); S.funMat.opacity = f0 * (1 - k); }, 0.3);
+    after(0.35, () => {
+      for (let k = 0; k < 3; k++) after(k * 0.11, () => { megaBolt(top, c.clone().add(v3(rnd(4) * k, 0.3, rnd(4) * k)), glow, k === 0 ? 1 : 0.8); d.flash(0.9 - k * 0.2); });
+      const g = new THREE.Group(); g.position.copy(c); root.add(g);
+      const pm = glowMat(0xe0f0ff, 0.8), pillar = new THREE.Mesh(new THREE.CylinderGeometry(8, 13, STORM_Y - 10, 24, 1, true), pm); pillar.position.y = (STORM_Y - 10) / 2; g.add(pillar);
+      const dm = glowMat(0xccdeff, 0.4), dome = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 14, 0, TAU, 0, Math.PI / 2), dm); dome.scale.setScalar(3); g.add(dome);
+      run(1, k => { const s = lerp(0.05, 1, 1 - E.inQuad(clamp01(k / 0.9))); pillar.scale.set(s, 1, s); pm.opacity = 0.8 * (1 - clamp01(k / 0.9)); dome.scale.setScalar(lerp(3, radius * 1.5, E.outCubic(k))); dm.opacity = 0.4 * (1 - E.inQuad(k)); }, 0, () => after(4, () => dispose(g)));
+      impact(c, "lightning", 9, true); ringFx(c, radius * 1.6, glow, 1); ringFx(c, radius, glow, 0.7); ringFx(c, radius * 0.5, glow, 0.45);
+      shakeAt(c, 1, radius * 4);
+      for (let i = 0; i < 10; i++) {
+        const a = (TAU * i) / 10 + Math.random() * 0.3, mid = c.clone().add(v3(Math.cos(a + 0.2), 0, Math.sin(a + 0.2)).multiplyScalar(radius * 0.5)).setY(0.4), end = c.clone().add(v3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(radius)).setY(0.3);
+        beam(c.clone().setY(0.4), mid, col, 0.5, 6, 0.5); beam(mid, end, col, 0.35, 6, 0.5);
+      }
+      sparks(c.clone().setY(0.3), "lightning", 150, 14, 1.4);
+    });
+    for (let i = 0; i < 30; i++) after(0.9 + Math.random() * 3.2, () => {
+      const a = Math.random() * TAU, tgt = c.clone().add(v3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(radius * Math.sqrt(Math.random())));
+      const tp = c.clone().add(v3(Math.cos(a) * rr(4, 24), STORM_Y - 12, Math.sin(a) * rr(4, 24)));
+      megaBolt(tp, tgt.clone().setY(0.3), glow, 0.35); d.flash(0.25); impact(tgt, "lightning", 2.8, false); shakeAt(tgt, 0.3, 50);
+    });
+    stormFade(S, 4.5);
+  };
+
+  // ================= Era de hielo =================
+  const iceMat = () => new THREE.MeshStandardMaterial({ color: 0xb8e6ff, emissive: 0x4a9fe0, emissiveIntensity: 0.55, roughness: 0.1, metalness: 0.05, transparent: true, opacity: 0.88, flatShading: true });
+  const spikeGeo = new THREE.ConeGeometry(1, 1, 5); spikeGeo.translate(0, 0.5, 0);
+  /** Casteo: el suelo se congela desde el mago, crecen cristales en el sello y empieza a nevar. */
+  const channelIce = (ch: Chan) => {
+    const g = new THREE.Group(); ch.circle.add(g);
+    const fm = new THREE.MeshStandardMaterial({ color: 0xd9f0ff, map: noise(6, 6), transparent: true, opacity: 0.8, roughness: 0.1, metalness: 0.3 });
+    const frost = new THREE.Mesh(new THREE.CircleGeometry(ch.radius, 48), fm); frost.rotation.x = -Math.PI / 2; frost.position.y = 0.08; frost.scale.setScalar(0.02); g.add(frost);
+    run(ch.dur, k => { frost.scale.setScalar(Math.max(0.02, E.outQuad(k))); }, 0, undefined, ch.owner);
+    const im = iceMat();
+    for (let i = 0; i < 14; i++) {
+      const a = (TAU * i) / 14, c = new THREE.Mesh(spikeGeo, im); c.userData.shared = true;
+      c.position.set(Math.cos(a) * ch.radius * 0.93, 0, Math.sin(a) * ch.radius * 0.93); c.rotation.set(rnd(0.6), 0, rnd(0.6)); c.scale.set(0.9, 0.01, 0.9); g.add(c);
+      const h = rr(4, 8);
+      run(0.4, k => { const e = E.outBack(k); c.scale.set(0.9 + 0.36 * e, Math.max(0.01, h * e), 0.9 + 0.36 * e); }, (ch.dur * i) / 14 * 0.8, undefined, ch.owner);
+    }
+    ch.ice = g;
+  };
+  /** Glaciar colosal en el centro, oleadas de picos de hielo hacia fuera y ventisca; al final, todo estalla en esquirlas. */
+  const iceAge = (p: THREE.Vector3, radius: number) => {
+    const c = v3(p.x, 0, p.z), g = new THREE.Group(); g.position.copy(c); root.add(g);
+    const im = iceMat();
+    d.flash(0.6); shakeAt(c, 0.9, radius * 3); impact(c, "frost", 7, true);
+    for (let i = 0; i < 7; i++) {
+      const s = new THREE.Mesh(spikeGeo, im); s.userData.shared = true;
+      const h = i === 0 ? 46 : rr(16, 30), w = i === 0 ? 7 : rr(3, 5), a = (TAU * i) / 6;
+      if (i) { s.position.set(Math.cos(a) * 6, 0, Math.sin(a) * 6); s.rotation.set(Math.sin(a) * 0.45, 0, -Math.cos(a) * 0.45); }
+      s.scale.set(w, 0.01, w); g.add(s);
+      run(0.35, k => { s.scale.y = Math.max(0.01, h * E.outBack(k)); });
+    }
+    for (let kk = 1; kk <= 5; kk++) {
+      const rk = (radius * kk) / 5, n = 6 + kk * 5;
+      after(0.12 + kk * 0.16, () => {
+        ringFx(c, rk, 0xbfe6ff, 0.5); shakeAt(c, 0.35, radius * 3);
+        for (let i = 0; i < n; i++) {
+          const a = (TAU * i) / n + Math.random() * 0.2, pp = v3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(rk * rr(0.9, 1.05));
+          const s = new THREE.Mesh(spikeGeo, im); s.userData.shared = true; s.position.copy(pp).setY(-0.5); s.rotation.set(Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5);
+          const h = rr(4, 11) * (1.25 - kk * 0.08), w = rr(0.9, 1.8); s.scale.set(w, 0.01, w); g.add(s);
+          run(0.2, k => { s.scale.y = Math.max(0.01, h * E.outBack(k)); });
+          if (i % 5 === 0) impact(c.clone().add(pp), "frost", 1.8, false);
+        }
+      });
+    }
+    let wind = true;
+    run(6.5, (_k, dt) => {
+      if (!wind) return;
+      for (let i = 0; i < Math.round(dt * 160); i++) { const a = Math.random() * TAU, r = rr(2, radius), y = rr(0.5, 7); parts.s(c.x + Math.cos(a) * r, y, c.z + Math.sin(a) * r, -Math.sin(a) * 20 - Math.cos(a) * 2, rr(1, 3), Math.cos(a) * 20 - Math.sin(a) * 2, 0xffffff, rr(0.25, 0.6), 1.4, { drag: 0.6, alpha: 0.85 }); }
+    });
+    after(6.5, () => {
+      wind = false; sparks(c.clone().setY(2), "frost", 140, 12, 1.2); shakeAt(c, 0.4, radius * 3);
+      for (let i = 0; i < 60; i++) { const a = Math.random() * TAU, r = Math.random() * radius; parts.g(c.x + Math.cos(a) * r, rr(0.5, 6), c.z + Math.sin(a) * r, rnd(8), rr(2, 6), rnd(8), 0xe6f6ff, 0.3, 0.9, { grav: 12 }); }
+      fadeOut(g, 1.2, 0, [im]);
+    });
+  };
+
+  // ================= Tsunami =================
+  const waterMat = (alpha: number) => new THREE.MeshStandardMaterial({ color: 0x4099e6, map: noise(4, 2), transparent: true, opacity: alpha, metalness: 0.2, roughness: 0.08, emissive: 0x1a5999, emissiveIntensity: 0.6, side: THREE.DoubleSide, depthWrite: alpha > 0.9 });
+  /** Casteo: el agua brota del suelo y gira en espiral alrededor del mago, cada vez más alta. */
+  const channelWater = (ch: Chan) => {
+    const g = new THREE.Group(); ch.circle.add(g);
+    const wm = waterMat(0.55), pool = new THREE.Mesh(new THREE.CircleGeometry(ch.radius, 48), wm); pool.rotation.x = -Math.PI / 2; pool.position.y = 0.1; pool.scale.setScalar(0.02); g.add(pool);
+    let t = 0;
+    run(ch.dur, (k, dt) => {
+      t += dt; pool.scale.setScalar(Math.max(0.02, k)); wm.map!.offset.set(t * 0.1, t * 0.05);
+      for (let i = 0; i < Math.round(dt * 130); i++) { const a = Math.random() * TAU, r = rr(5, 7); parts.g(ch.c.x + Math.cos(a) * r, 0.3, ch.c.z + Math.sin(a) * r, -Math.sin(a) * 9 + Math.cos(a) * 1.5, rr(4, 9 + t * 5), Math.cos(a) * 9 + Math.sin(a) * 1.5, Math.random() < 0.5 ? 0x5aa8e0 : 0xbfe5ff, rr(0.25, 0.5), 2, { grav: 1, drag: 0.5 }); }
+    }, 0, undefined, ch.owner);
+    ch.water = g;
+  };
+  /** Ola gigante: detrás del campo se alza, barre el círculo hacia la cámara, rompe y lo deja inundado. */
+  const tsunami = (p: THREE.Vector3, radius: number) => {
+    const c = v3(p.x, 0, p.z), dir = toCam(c), g = new THREE.Group(); g.position.copy(c); root.add(g);
+    const H = 24, W = radius * 2.6;
+    const prof: [number, number][] = [[-9, 0], [-6, H * 0.35], [-3, H * 0.75], [0, H * 0.97], [3, H], [6, H * 0.88], [7.5, H * 0.68], [6, H * 0.5], [3.5, H * 0.55], [2.5, H * 0.3], [3.5, 0]];
+    const pos: number[] = [], colr: number[] = [], uv: number[] = [], segs = 24, cc = new THREE.Color(), deep = new THREE.Color(0x08335c), top = new THREE.Color(0x2699cc), foam = new THREE.Color(0xf2f8ff);
+    for (let i = 0; i < segs; i++) {
+      const x0 = -W / 2 + (W * i) / segs, x1 = -W / 2 + (W * (i + 1)) / segs;
+      const e = (x: number) => (1 - (Math.abs(x) / (W / 2)) ** 8 * 0.7) * (1 + Math.sin(x * 0.35) * 0.08);
+      for (let j = 0; j < prof.length - 1; j++) {
+        const [az, ay] = prof[j]!, [bz, by] = prof[j + 1]!;
+        const quad: [number, number, number, number, number][] = [[x0, ay * e(x0), az, i / segs * 6, j / prof.length * 2], [x1, ay * e(x1), az, (i + 1) / segs * 6, j / prof.length * 2], [x1, by * e(x1), bz, (i + 1) / segs * 6, (j + 1) / prof.length * 2], [x0, by * e(x0), bz, i / segs * 6, (j + 1) / prof.length * 2]];
+        for (const k of [0, 1, 2, 0, 2, 3]) {
+          const q = quad[k]!, hy = q[1] / H;
+          cc.copy(deep).lerp(top, clamp01(hy * 1.3)); if (hy > 0.82) cc.lerp(foam, clamp01((hy - 0.82) / 0.12));
+          pos.push(q[0], q[1], q[2]); colr.push(cc.r, cc.g, cc.b); uv.push(q[3], q[4]);
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute("color", new THREE.Float32BufferAttribute(colr, 3)); geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); geo.computeVertexNormals();
+    const wm = new THREE.MeshStandardMaterial({ vertexColors: true, map: noise(1, 1), roughness: 0.12, metalness: 0.2, emissive: 0x001a33, side: THREE.DoubleSide, transparent: true });
+    wm.map!.colorSpace = THREE.NoColorSpace;
+    const holder = new THREE.Group(); holder.rotation.y = Math.atan2(dir.x, dir.z); g.add(holder); // +Z hacia la cámara
+    const wave = new THREE.Mesh(geo, wm); wave.position.z = -radius * 1.2; wave.scale.y = 0.02; holder.add(wave);
+    const travel = 2.6, fp = v3();
+    let foamOn = true;
+    shakeAt(c, 0.4, radius * 3);
+    run(0.7 + travel + 0.7, (k, dt) => {
+      const t = k * (0.7 + travel + 0.7);
+      wm.map!.offset.x += dt * 0.15; wm.map!.offset.y -= dt * 0.6;
+      if (t < 0.7) wave.scale.y = Math.max(0.02, E.outBack(t / 0.7));
+      else if (t < 0.7 + travel) { wave.position.z = lerp(-radius * 1.2, radius * 0.9, 1 - Math.cos(((t - 0.7) / travel) * Math.PI / 2)); shakeAt(c, 0.3, radius * 3); }
+      else { if (foamOn) { foamOn = false; d.flash(0.25); shakeAt(c, 0.9, radius * 3); } const e = E.inQuad((t - 0.7 - travel) / 0.7); wave.scale.set(1, Math.max(0.05, 1 - e), 1 + 0.6 * e); }
+      if (foamOn) for (let i = 0; i < Math.round(dt * 260); i++) { wave.localToWorld(fp.set(rnd(W * 0.9), H * 0.95 * wave.scale.y, 4)); const s = rr(6, 14); parts.s(fp.x, fp.y, fp.z, dir.x * s + rnd(3), s * 0.6, dir.z * s + rnd(3), 0xf0f8ff, rr(0.8, 2.6), 1.2, { grav: 12, drag: 0.8, alpha: 0.85 }); }
+    }, 0, () => dispose(wave));
+    const side = v3(-dir.z, 0, dir.x);
+    for (let i = 0; i < 14; i++) { const f = i / 13; after(0.7 + travel * Math.sqrt(f), () => impact(c.clone().addScaledVector(dir, lerp(-radius, radius, f)).addScaledVector(side, rnd(radius * 1.6)), "water", 2.4, false)); }
+    // inundación que se retira
+    const flm = waterMat(0), flood = new THREE.Mesh(new THREE.CircleGeometry(radius * 1.2, 48), flm); flood.rotation.x = -Math.PI / 2; flood.position.y = 0.25; g.add(flood);
+    run(1.5, k => { flm.opacity = 0.7 * k; }, 0.9);
+    run(3, k => { flm.opacity = 0.7 * (1 - k); flood.scale.setScalar(1 - 0.4 * k); flm.map!.offset.x += 0.002; }, 4.9, () => dispose(g));
+    // aguacero breve sobre el círculo
+    const rain = localRain(c, radius); rain.on = true; after(2.2, () => { rain.on = false; });
+    for (let i = 0; i < 3; i++) ringFx(c, radius * (1 + i * 0.12), 0xbfe5ff, 1);
+  };
+
+  // ================= Espada del Juicio =================
+  /** El cielo se abre en dos sobre `at`: una grieta de luz se ensancha entre nubes que se apartan y baja un haz. */
+  const skyRift = (at: THREE.Vector3, ct: number): Rift => {
+    const g = new THREE.Group(); g.position.set(at.x, 0, at.z); root.add(g);
+    const view = toCam(at); g.rotation.y = Math.atan2(-view.x, -view.z); // la grieta cruza el cielo de lado a lado vista desde la cámara
+    const riftM = glowMat(0xfff8d9, 0), rift = new THREE.Mesh(new THREE.BoxGeometry(200, 0.5, 1), riftM); rift.position.y = 90; rift.scale.z = 0.5; g.add(rift);
+    const cm = new THREE.MeshStandardMaterial({ color: 0xfff8e6, emissive: 0xffedc7, emissiveIntensity: 0.85, roughness: 1, flatShading: true, transparent: true, opacity: 0 });
+    const banks: THREE.Group[] = [];
+    for (const side of [-1, 1]) {
+      const bank = new THREE.Group(); bank.position.set(0, 92, side * 4); g.add(bank); banks.push(bank);
+      for (let i = 0; i < 11; i++) { const r = rr(12, 20), m = new THREE.Mesh(puffGeo, cm); m.userData.shared = true; m.scale.set(r, r * 0.8, r); m.rotation.y = Math.random() * TAU; m.position.set(lerp(-100, 100, i / 10) + rnd(12), rr(-3, 4), side * r * 0.9); bank.add(m); }
+    }
+    const rayM = glowMat(0xffe699, 0), ray = new THREE.Mesh(new THREE.CylinderGeometry(9, 4, 90, 24, 1, true), rayM); ray.position.y = 45; g.add(ray);
+    const R: Rift = { root: g, fade: [cm, riftM, rayM], motes: false, c: g.position.clone() };
+    run(ct * 0.3, k => { cm.opacity = 0.92 * k; });
+    modTo("holy", 1, ct * 0.5);
+    run(ct * 0.55, k => { riftM.opacity = clamp01(k * ct * 0.55 / 0.4); rift.scale.z = lerp(0.5, 16, E.outQuad(k)); banks.forEach((b, i) => { b.position.z = lerp(i ? 4 : -4, i ? 30 : -30, E.outQuad(clamp01(k * 0.55 / 0.6 / 0.55))); }); }, ct * 0.35);
+    run(ct * 0.4, k => { rayM.opacity = 0.1 * k; }, ct * 0.5, () => { R.motes = true; });
+    run(60, (_k, dt) => { if (R.motes) for (let i = 0; i < Math.round(dt * 26); i++) { const a = Math.random() * TAU, r = Math.random() * 6; parts.g(R.c.x + Math.cos(a) * r, 70 + rnd(12), R.c.z + Math.sin(a) * r, rnd(1), -rr(4, 9), rnd(1), GOLD, rr(0.3, 0.7), 3, { drag: 0 }); } }, 0, undefined, g);
+    return R;
+  };
+  const riftClose = (R: Rift, dur: number, delay = 0) => {
+    after(delay, () => { R.motes = false; const a0 = R.fade.map(m => m.opacity); run(dur, k => R.fade.forEach((m, i) => { m.opacity = a0[i]! * (1 - k); }), 0, () => { tasks.cancel(R.root); dispose(R.root); }); });
+  };
+  /** Una espada de luz colosal cae por la grieta del cielo y se clava en el suelo, donde se queda un rato. */
+  const divineSword = (at0: THREE.Vector3, radius: number, R0: Rift | undefined) => {
+    const at = at0.clone().setY(0), R = R0 ?? skyRift(at, 0.6);
+    const sword = new THREE.Group(); sword.position.copy(at).setY(170); sword.rotation.z = 0.12; root.add(sword);
+    const blade = solidMat(0xdbe0f2, { emissive: 0xe6cc80, ei: 0.35, metal: 0.3, rough: 0.3 }), edge = glowMat(0xfff2bf, 1), gold = solidMat(0xffc74d, { emissive: 0xffb333, ei: 0.3, metal: 0.9, rough: 0.25 }), halo = glowMat(0xffd973, 0.12);
+    const b = new Builder();
+    const tip = new THREE.ConeGeometry(3.5, 10, 4); tip.scale(1, 1, 0.37);
+    b.add(tip, blade, [0, 5, 0], [Math.PI, Math.PI / 4, 0]).add(new THREE.BoxGeometry(7, 30, 1.3), blade, [0, 25, 0]).add(new THREE.BoxGeometry(1.2, 34, 1.6), edge, [0, 22, 0]);
+    b.add(new THREE.BoxGeometry(10, 42, 3), halo, [0, 20, 0]).add(new THREE.BoxGeometry(26, 2.6, 3.2), gold, [0, 41.2, 0]);
+    for (const sx of [-1, 1]) b.add(new THREE.SphereGeometry(2, 10, 8), edge, [sx * 13.5, 41.2, 0]);
+    b.add(new THREE.BoxGeometry(2.4, 11, 2.4), gold, [0, 48, 0]).add(new THREE.SphereGeometry(2.8, 12, 8), edge, [0, 55.5, 0]);
+    sword.add(b.build());
+    const flareM = glowMat(0xffe699, 0.55), flare = new THREE.Mesh(new THREE.CylinderGeometry(9, 0.5, 22, 20, 1, true), flareM); flare.position.y = 9; sword.add(flare);
+    let trail = true; const tp = v3();
+    run(2.8, (k, dt) => {
+      const t = k * 2.8; if (t < 0.2) return;
+      const e = E.inOutSine((t - 0.2) / 2.6); // cámara lenta: baja despacio y solo acelera al final
+      sword.position.y = lerp(170, -9, 1 - Math.cos(((t - 0.2) / 2.6) * Math.PI / 2)); sword.rotation.z = lerp(0.12, 0, e);
+      d.shake(0.25 * e * (d.actor(d.myId()) ? 1 : 0));
+      if (trail) for (let i = 0; i < Math.round(dt * 160); i++) { sword.localToWorld(tp.set(rnd(10), 20 + rnd(52), rnd(4))); parts.g(tp.x, tp.y, tp.z, rnd(2), rr(2, 6), rnd(2), Math.random() < 0.5 ? GOLD : 0xffffff, rr(1, 2.6), 1.6, { drag: 1, grow: -0.4 }); }
+    }, 0, () => {
+      trail = false; flare.removeFromParent(); flareM.dispose();
+      lightExplosion(at, radius); d.flash(0.95); shakeAt(at, 1, radius * 4);
+      impact(at, "lightning", 7, true); impact(at, "physical", 5, true);
+      ringFx(at, radius, GOLD, 0.6); ringFx(at, radius * 0.55, GOLD, 0.45); sparks(at.clone().setY(0.5), "light", 140, 12, 1.4);
+      for (let i = 0; i < 10; i++) { const a = (TAU * i) / 10 + Math.random() * 0.3; beam(at.clone().setY(0.3), at.clone().add(v3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(radius * rr(0.6, 1))).setY(0.3), GOLD, 0.3, 7, 0.6); }
+      riftClose(R, 2.5, 1); modTo("holy", 0, 3, 0.8);
+    });
+    // se queda clavada brillando ~20 s y luego se deshace en luz hacia arriba
+    after(20.8, () => {
+      for (let i = 0; i < 160; i++) parts.g(at.x + rnd(4), 18 + rnd(40), at.z + rnd(2), rnd(1), rr(3, 9), rnd(1), GOLD, rr(0.4, 1), 2, { grav: -2, drag: 0.5 });
+      fadeOut(sword, 2);
+    });
+  };
+
+  // ================= Prisión de Yggdrasil =================
+  /** El árbol del mundo: tronco de hebras retorcidas, raíces que se clavan en la tierra, ramas y copas turquesa. */
+  const worldTree = () => {
+    const tree = new THREE.Group();
+    const bark = solidMat(0x33210f, { emissive: 0xffbf59, ei: 0.12, map: noise(1, 6), rough: 0.95 });
+    const leaf = solidMat(0x38947f, { emissive: 0x59ffcc, ei: 0.22 }), bloom = solidMat(0xffd973, { emissive: 0xffcc66, ei: 0.5 });
+    const b = new Builder(), H = 72;
+    for (let s = 0; s < 7; s++) {
+      const a0 = (TAU * s) / 7; let prev = v3(Math.cos(a0) * 9, -2, Math.sin(a0) * 9);
+      for (let k = 1; k <= 8; k++) { const t = k / 8, a = a0 + t * 2.2, r = lerp(9, 3.2, t ** 0.7), p = v3(Math.cos(a) * r, t * H, Math.sin(a) * r); b.seg(prev, p, lerp(4.2, 1.8, (k - 1) / 8), lerp(4.2, 1.8, t), bark); prev = p; }
+    }
+    b.seg(v3(0, -2, 0), v3(0, H + 6, 0), 7, 3, bark, 9);
+    for (let i = 0; i < 11; i++) { const a = (TAU * i) / 11 + Math.random() * 0.2, dd = v3(Math.cos(a), 0, Math.sin(a)), far = rr(22, 34); b.curve(dd.clone().multiplyScalar(6).setY(10), dd.clone().multiplyScalar(far * 0.55).setY(9), dd.clone().multiplyScalar(far).setY(-3), 3.2, 0.6, bark); }
+    const tips: THREE.Vector3[] = [];
+    for (let i = 0; i < 9; i++) {
+      const a = (TAU * i) / 9 + rnd(0.4), dd = v3(Math.cos(a), 0, Math.sin(a)), y0 = rr(48, 66), len = rr(30, 42), tip = dd.clone().multiplyScalar(len).setY(y0 + rr(14, 26));
+      b.curve(dd.clone().multiplyScalar(2.5).setY(y0), dd.clone().multiplyScalar(len * 0.45).setY(y0 + 2), tip, 2.6, 0.7, bark, 4); tips.push(tip);
+      const d2 = dd.clone().applyAxisAngle(v3(0, 1, 0), i % 2 ? -0.7 : 0.7), tip2 = dd.clone().multiplyScalar(len * 0.5).add(d2.multiplyScalar(16)).setY(y0 + 20);
+      b.curve(dd.clone().multiplyScalar(len * 0.45).setY(y0 + 2), dd.clone().multiplyScalar(len * 0.5).setY(y0 + 10), tip2, 1.2, 0.4, bark, 3); tips.push(tip2);
+    }
+    tips.push(v3(0, H + 20, 0));
+    tree.add(b.build());
+    const crowns: THREE.Group[] = [];
+    for (const tip of tips) {
+      const cb = new Builder();
+      for (let j = 0; j < 5; j++) { const r = rr(9, 15); cb.add(puffGeo, Math.random() < 0.12 ? bloom : leaf, [rnd(18), rr(-4, 6), rnd(18)], [0, Math.random() * TAU, 0], [r, r * 0.75, r]); }
+      const cl = cb.build(); cl.position.copy(tip); tree.add(cl); crowns.push(cl);
+    }
+    return { tree, crowns, bark, mats: [bark, leaf, bloom] };
+  };
+  /** Casteo: la tierra se agrieta y detrás del enemigo crece el árbol del mundo. */
+  const yggGrow = (at: THREE.Vector3, ct: number, dir0: THREE.Vector3): Tree => {
+    const dir = dir0.clone().setY(0); if (dir.lengthSq() < 1e-4) dir.set(0, 0, 1); dir.normalize();
+    const g = new THREE.Group(); g.position.copy(at).setY(0).addScaledVector(dir, 30); root.add(g);
+    const { tree, crowns, bark, mats } = worldTree();
+    tree.scale.set(0.05, 0.01, 0.05); crowns.forEach(c => c.scale.setScalar(0.01)); g.add(tree);
+    const T: Tree = { root: g, tree, crowns, bark, mats, leaves: false, c: g.position.clone() };
+    for (let i = 0; i < 6; i++) { const p = g.position.clone().add(v3(rnd(40), 0, rnd(40))); after(Math.random() * ct * 0.3, () => impact(p, "physical", 2.5, false)); }
+    after(ct * 0.25, () => shakeAt(g.position, 0.6, 120));
+    run(ct * 0.55, k => { const e = E.outCubic(k); tree.scale.set(lerp(0.05, 1, e), lerp(0.01, 1, e), lerp(0.05, 1, e)); }, ct * 0.25, () => { T.leaves = true; });
+    crowns.forEach((cl, i) => run(0.9, k => { cl.scale.setScalar(Math.max(0.01, E.outBack(k))); }, ct * 0.3 + i * 0.05 + ct * 0.25));
+    run(200, (_k, dt) => { if (T.leaves) for (let i = 0; i < Math.round(dt * 30); i++) { const a = Math.random() * TAU, r = Math.random() * 45; parts.g(T.c.x + Math.cos(a) * r, 80 + rnd(30), T.c.z + Math.sin(a) * r, 0.8, -rr(0.5, 2), 0, 0x80ffcc, rr(0.8, 2), 7, { grav: 0.4, drag: 0.2 }); } }, 0, undefined, g);
+    return T;
+  };
+  /** Las raíces brotan, envuelven a los enemigos y los arrastran a una cárcel de raíces bajo tierra. */
+  const yggdrasil = (casterPos: THREE.Vector3, at0: THREE.Vector3, radius: number, T0: Tree | undefined) => {
+    const at = at0.clone().setY(0), T = T0 ?? yggGrow(at, 0.8, at.clone().sub(casterPos)), DEPTH = 50;
+    for (const f of d.foes(at.x, at.z, radius + 2)) {
+      const grab = new THREE.Group(); grab.position.set(f.pos.x, 0, f.pos.z); root.add(grab);
+      const b = new Builder();
+      for (let j = 0; j < 5; j++) { const a = (TAU * j) / 5, dd = v3(Math.cos(a), 0, Math.sin(a)), side = dd.clone().cross(v3(0, 1, 0)); b.curve(dd.clone().multiplyScalar(3).setY(-1), dd.clone().multiplyScalar(2.6).setY(2.2).addScaledVector(side, 1.5), dd.clone().multiplyScalar(-0.4).setY(3.2).addScaledVector(side, 0.8), 0.45, 0.12, T.bark, 4); }
+      const roots = b.build(); roots.children.forEach(m => { (m as THREE.Mesh).material = T.bark; m.userData.sharedMat = true; }); grab.add(roots); grab.scale.y = 0.01;
+      impact(grab.position, "physical", 2, false);
+      run(0.5, k => { grab.scale.y = Math.max(0.01, E.outBack(k)); });
+      run(1.3, k => { grab.position.y = -DEPTH * E.inCubic(k); }, 1.5, () => { grab.removeFromParent(); grab.traverse(o => (o as THREE.Mesh).geometry?.dispose()); });
+      run(1.3, k => d.sink(f.id, -DEPTH * E.inCubic(k)), 1.5);
+      after(6.6, () => d.sink(f.id, 0)); // vuelve (si sigue viva) al acabar la escena
+    }
+    after(1.5, () => { shakeAt(at, 0.8, 120); impact(at, "physical", radius * 0.6, true); });
+    rootPrison(at.clone().setY(-DEPTH), radius, T.bark);
+    // el árbol se queda dos minutos y luego se marchita y se hunde
+    after(120, () => {
+      const c0 = T.mats.map(m => m.color.clone()), ei = T.mats.map(m => m.emissiveIntensity), wither = new THREE.Color(0x594d40);
+      run(5, k => T.mats.forEach((m, i) => { m.color.copy(c0[i]!).lerp(wither, k); m.emissiveIntensity = ei[i]! * (1 - k); }));
+      run(6, k => { T.tree.position.y = -120 * E.inQuad(k); }, 5, () => { tasks.cancel(T.root); dispose(T.root); });
+    });
+  };
+  /** La cárcel bajo tierra: caverna oscura con raíces colgando y una jaula de raíces en medio. */
+  const rootPrison = (center: THREE.Vector3, radius: number, bark: THREE.Material) => {
+    const cave = new THREE.Group(); cave.position.copy(center); root.add(cave);
+    const earth = solidMat(0x33241a, { map: noise(4, 3), rough: 1 }); earth.side = THREE.BackSide;
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(34, 24, 12), earth); shell.scale.y = 40 / 68; cave.add(shell);
+    const glowM = glowMat(0x8cffb3, 0.25), lamp = new THREE.Mesh(new THREE.SphereGeometry(4, 12, 8), glowM); lamp.position.y = 6; cave.add(lamp);
+    const b = new Builder(), R = radius + 2;
+    for (let i = 0; i < 26; i++) { const a = Math.random() * TAU, r = rr(6, 30), top = v3(Math.cos(a) * r, 19 - r * r * 0.012, Math.sin(a) * r); b.curve(top.clone().setY(top.y + 3), top.clone().add(v3(rnd(6), -4, rnd(6))), top.clone().add(v3(rnd(8), -rr(8, 16), rnd(8))), 1.1, 0.15, bark, 3); }
+    for (let i = 0; i < 16; i++) { const a = (TAU * i) / 16, dd = v3(Math.cos(a), 0, Math.sin(a)); b.curve(dd.clone().multiplyScalar(2).setY(16), dd.clone().multiplyScalar(R * 1.35).setY(1), dd.clone().multiplyScalar(2).setY(-12), 1, 1, bark, 7); }
+    for (const y of [-4, 7]) { let prev: THREE.Vector3 | null = null; for (let k = 0; k <= 24; k++) { const a = (TAU * k) / 24, p = v3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(R * (y < 0 ? 0.92 : 0.85)).setY(y); if (prev) b.seg(prev, p, 0.55, 0.55, bark, 5); prev = p; } }
+    b.seg(v3(0, 16, 0), v3(0, 21, 0), 2.6, 1.6, bark);
+    const cage = b.build(); cage.children.forEach(m => { m.userData.sharedMat = true; }); cave.add(cage);
+    after(3, () => { if (prisonSub) prisonSub.until = performance.now() + 3400; });
+    after(6.4, () => { cave.remove(cage); cage.traverse(o => (o as THREE.Mesh).geometry?.dispose()); dispose(cave); });
+  };
+  let prisonSub: { until: number } | null = null;
+
+  // ================= La Creación =================
+  /** El Creador, un mago gigante y luminoso, baja del cielo abierto y tiende el índice hacia el del mago que levita. */
+  const creatorHand = (ch: Chan, me: EpicActor) => {
+    const G = 2.6, dir = ch.dir, from = dir.clone().multiplyScalar(0.75).add(v3(0, 0.66, 0)).normalize();
+    const god = new Character(playerLook(["mage", 0, 0]), { scale: G }); root.add(god.group);
+    god.group.rotation.y = Math.atan2(-dir.x, -dir.z);
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.36 * G, 0.04 * G, 8, 32), glowMat(0xffeb99, 0)); root.add(halo);
+    const spark = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), glowMat(0xfffae6, 0)); root.add(spark);
+    const rift = skyRift(me.pos.clone().addScaledVector(dir, 6), ch.dur);
+    const C: Creator = { god, halo, spark, rift, from, gap: me.pos.clone().setY(2.2), u: 0, leaving: false };
+    run(ch.dur * 0.4, k => { (halo.material as THREE.MeshBasicMaterial).opacity = 0.9 * k; });
+    run(0.6, k => { (spark.material as THREE.MeshBasicMaterial).opacity = 0.9 * k; }, ch.dur * 0.75);
+    ch.creator = C;
+  };
+  const tip = v3(), gtip = v3();
+  /** Coloca al Creador para que su dedo quede a un suspiro del del mago (u: avance del conjuro 0..1, y luego 1). */
+  const placeCreator = (C: Creator, ch: Chan | undefined, me: EpicActor | undefined, dt: number) => {
+    const god = C.god, G = 2.6;
+    god.chant.point = smooth(0.3, 0.65, C.u);
+    god.update(dt, 0);
+    for (const m of god.materials) if (m.emissive.getHex() !== 0xffebb8) { m.emissive.setHex(0xffebb8); m.emissiveIntensity = 0.45; m.emissiveMap = m.map; }
+    if (C.leaving || !me) return;
+    const dir = ch?.dir ?? v3(0, 0, 1);
+    if (!me.char?.fingerTip("l", tip)) tip.copy(me.pos).add(v3(0, 1.1 + (me.char?.chant.lev ?? 0), 0)).addScaledVector(dir, 0.6);
+    const e = 1 - (1 - clamp01(C.u / 0.75)) ** 3, gap = lerp(0.55, 0, smooth(0.82, 1, C.u));
+    if (!god.fingerTip("r", gtip)) gtip.copy(god.group.position).add(v3(0, 1.0 * G, 0)).addScaledVector(dir, -0.6 * G);
+    const off = gtip.sub(god.group.position);
+    god.group.position.copy(tip).addScaledVector(dir, gap).sub(off).addScaledVector(C.from, (1 - e) * 70);
+    C.gap.copy(tip).addScaledVector(dir, gap * 0.5);
+    C.spark.position.copy(C.gap);
+    god.group.updateMatrixWorld(true);
+    C.halo.position.copy(god.group.position).add(v3(0, 1.85 * G, 0)).addScaledVector(dir, 0.28 * G);
+    C.halo.rotation.y = god.group.rotation.y;
+  };
+  /** El Creador vuelve al cielo y se deshace en luz. */
+  const creatorLeave = (C: Creator, dur: number) => {
+    C.leaving = true;
+    const p0 = C.god.group.position.clone(), h0 = C.halo.position.clone();
+    run(dur, k => {
+      const e = E.inOutSine(k); C.god.group.position.copy(p0).addScaledVector(C.from, 40 * e); C.halo.position.copy(h0).addScaledVector(C.from, 40 * e);
+      C.god.group.scale.setScalar(Math.max(0.01, 1 - E.inQuad(k))); (C.halo.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - k); (C.spark.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - clamp01(k * 2));
+    }, 0, () => { creators.delete(C); C.god.group.removeFromParent(); dispose(C.halo); dispose(C.spark); });
+    riftClose(C.rift, dur * 1.4);
+    modTo("holy", 0, 1.2);
+  };
+  const creators = new Set<Creator>();
+  /** La Creación al soltarla: destello entre los dedos, ola de luz por todo el radio, lluvia dorada y mediodía. */
+  const creation = (pos: THREE.Vector3, radius: number, C: Creator | undefined, mine: boolean) => {
+    const at = pos.clone().setY(0);
+    if (C) { lightExplosion(C.gap, 9); after(CREATION_HOLD * 0.55, () => creatorLeave(C, 2.6)); }
+    else { d.flash(0.8); ringFx(at, 6, GOLD, 0.6); }
+    ringFx(at, radius, GOLD, 2.4); ringFx(at, radius * 0.6, 0xfff6da, 1.8);
+    run(4, (_k, dt) => { const cp = camera.position; for (let i = 0; i < Math.round(dt * 70); i++) parts.g(cp.x + rnd(70), cp.y + 18 + rnd(4), cp.z + rnd(70), rnd(1), -rr(3, 6), rnd(1), Math.random() < 0.5 ? GOLD : 0xfff6da, rr(0.15, 0.4), 3.5, { drag: 0 }); });
+    modTo("holy", 0.8, 0.8); modTo("holy", 0, 7, 0.8);
+    const sec = EPICS.creation.daySec ?? 240;
+    run(3, k => { d.sky.force = Math.max(d.sky.force, E.inOutSine(k)); });
+    run(10, k => { d.sky.force = 1 - E.inOutSine(k); }, 3 + sec);
+    if (mine) shakeAt(at, 0.4, 50);
+  };
+
+  // ================= Conjuro (para todos) =================
+  const sub = document.createElement("div"), barT = document.createElement("div"), barB = document.createElement("div");
+  for (const b of [barT, barB]) { b.style.cssText = "position:fixed;left:0;right:0;height:0;background:#000;pointer-events:none;z-index:5"; document.body.append(b); }
+  barT.style.top = "0"; barB.style.bottom = "0";
+  sub.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:14vh;max-width:80vw;text-align:center;pointer-events:none;z-index:6;color:#f6ecd2;font:600 26px 'Alegreya Sans',system-ui,sans-serif;text-shadow:0 2px 6px #000,0 0 18px rgba(0,0,0,.7);white-space:pre-line;opacity:0;transition:opacity .25s";
+  document.body.append(sub);
+
+  /** Empieza el conjuro de `id` (evento «chant»): sello, postura, recitado y lo que anuncia cada definitiva. */
+  function startChant(id: number, sk: SkillDef, dur: number, x: number, z: number, ry: number, at?: [number, number]) {
+    const key = epicKey(sk); if (!key) return;
+    breakChant(id, true);
+    const mine = id === d.myId(), c = v3(x, 0, z), radius = epicRadius(sk), owner = {};
+    const el = ELEMENTS[sk.element ?? "physical"], fwd = v3(Math.sin(ry), 0, Math.cos(ry));
+    const circle = new THREE.Group(); circle.position.copy(c); root.add(circle);
+    const sig = sigil(Math.min(radius, 30), el.glow); sig.scale.set(0.05, 1, 0.05); circle.add(sig);
+    run(dur, k => { const s = lerp(0.05, 1, E.outCubic(clamp01(k / 0.8))); sig.scale.set(s, 1, s); sig.rotation.y = -TAU * 0.6 * k; }, 0, undefined, owner);
+    const atV = at ? v3(at[0], 0, at[1]) : c.clone().addScaledVector(fwd, 9);
+    const ch: Chan = { id, key, sk, dur, t: 0, mine, c, ry, at: atV, dir: fwd, radius, owner, circle, sig, said: -1, nextAnim: 1.2, motes: 0 };
+    chans.set(id, ch);
+    const me = d.actor(id);
+    switch (key) {
+      case "purgatory": ch.king = hellKing(c, dur); modTo("fire", 1, dur); break;
+      case "ecatombe": ch.storm = stormClouds(c, radius, dur); break;
+      case "blizzard": channelIce(ch); break;
+      case "deluge": channelWater(ch); break;
+      case "divine_sword": ch.rift = skyRift(atV, dur); break;
+      case "yggdrasil": ch.tree = yggGrow(atV, dur, atV.clone().sub(c)); me?.char?.cast("Cheer"); break;
+      case "creation": if (me) creatorHand(ch, me); break;
+    }
+    if (!ch.creator && key !== "divine_sword" && key !== "yggdrasil") me?.char?.cast("Spellcast_Long");
+    if (mine) startCine(ch);
+  }
+  /** Fin del conjuro: `ok` se lanzó (llega su «cast»); si no, se rompe y todo se retira. */
+  function endChant(ch: Chan, ok: boolean) {
+    chans.delete(ch.id);
+    tasks.cancel(ch.owner);
+    const circle = ch.circle;
+    const s0 = circle.scale.clone();
+    run(ok ? 0.6 : 0.3, k => { circle.scale.set(ok ? s0.x : Math.max(0.01, 1 - k), Math.max(0.01, 1 - k), ok ? s0.z : Math.max(0.01, 1 - k)); }, 0, () => dispose(circle));
+    const me = d.actor(ch.id), pose = me?.char?.chant;
+    if (pose) { // se levanta, baja al suelo y recoge los brazos
+      const p0 = { ...pose }, hold = ch.creator && ok ? CREATION_HOLD * 0.5 : ok ? 1.2 : 0, levHold = ch.creator && ok ? CREATION_HOLD * 0.5 : 0;
+      run(0.8, k => { pose.k = p0.k * (1 - clamp01(k / 0.6)); pose.point = p0.point * (1 - clamp01(k / 0.6)); pose.reach = p0.reach * (1 - k); }, hold);
+      run(ch.creator && ok ? 1.8 : 0.5, k => { pose.lev = p0.lev * (1 - E.inOutSine(k)); }, levHold);
+    }
+    if (ch.king) kingRelease(ch.king, me?.pos ?? null, ok);
+    if (!ok) {
+      if (ch.mine) { d.log("El conjuro se rompe.", "#f2a08f"); stopCine(); }
+      d.bubble(ch.id, "…");
+      if (ch.key === "purgatory") modTo("fire", 0, 1.5);
+      if (ch.storm) stormFade(ch.storm, 0);
+      if (ch.rift) { riftClose(ch.rift, 0.8); modTo("holy", 0, 1); }
+      if (ch.creator) creatorLeave(ch.creator, 1.2);
+      if (ch.tree) { const T = ch.tree; run(1.5, k => { T.tree.scale.setScalar(Math.max(0.01, 1 - k)); }, 0, () => { tasks.cancel(T.root); dispose(T.root); }); }
+      if (ch.ice) fadeOut(ch.ice, 0.6);
+      if (ch.water) fadeOut(ch.water, 0.6);
+    } else if (ch.mine) holdCine(ch.key === "yggdrasil" ? 6.6 : ch.key === "creation" ? CREATION_HOLD : 3.4);
+  }
+  function breakChant(id: number, silent = false) { const ch = chans.get(id); if (!ch) return; if (silent) { ch.mine = false; } endChant(ch, false); }
+
+  /** Cada fotograma de un conjuro: postura, gestos, motas del sello, recitado y retumbar. */
+  function tickChant(ch: Chan, dt: number) {
+    ch.t += dt;
+    const t = ch.t, dur = ch.dur, me = d.actor(ch.id), pose = me?.char?.chant;
+    if (pose) {
+      if (ch.key === "divine_sword") { pose.k = E.outQuad(clamp01(t / 0.6)); pose.point = E.outQuad(clamp01((t - dur * 0.6) / 0.35)); pose.lev = 0; }
+      else if (ch.key === "creation") { pose.lev = CREATION_LEV * smooth(0, dur * 0.6, t); pose.reach = E.inOutSine(clamp01((t - dur * 0.25) / (dur * 0.35))); }
+      else if (ch.key === "yggdrasil") pose.lev = 0;
+      else pose.lev = Math.min(0.8, t * 0.45);
+    }
+    if ((ch.nextAnim -= dt) <= 0) {
+      if (ch.key === "yggdrasil") { ch.nextAnim = 1.6; me?.char?.cast("Cheer"); }
+      else if (ch.key !== "divine_sword" && ch.key !== "creation") { ch.nextAnim = 1.2; me?.char?.cast("Spellcast_Long"); }
+      else ch.nextAnim = 99;
+    }
+    // motas que suben del sello
+    const el = ELEMENTS[ch.sk.element ?? "physical"], R = Math.min(ch.radius, 30), small = ch.key === "creation";
+    ch.motes += dt * (small ? 30 : 70);
+    while (ch.motes >= 1) { ch.motes--; const a = Math.random() * TAU, r = rr(R * 0.2, R); parts.g(ch.c.x + Math.cos(a) * r, 0.2, ch.c.z + Math.sin(a) * r, -Math.sin(a) * 3, rr(1, 3), Math.cos(a) * 3, Math.random() < 0.5 ? el.glow : el.color, small ? rr(0.04, 0.1) : rr(0.12, 0.3), 1.4, { grav: -0.8, drag: 0.6 }); }
+    if (ch.creator) ch.creator.u = clamp01(t / dur);
+    // recitado: subtítulo para quien lo lanza, bocadillo para los demás
+    const line = chantLine(EPICS[ch.key], t, dur), idx = EPICS[ch.key].chant ? Math.min(EPICS[ch.key].chant!.length - 1, Math.floor((t / dur) * EPICS[ch.key].chant!.length)) : -1;
+    if (idx !== ch.said) { ch.said = idx; if (!ch.mine && line) d.bubble(ch.id, line); }
+    if (ch.mine) {
+      d.shake(0.03 + 0.12 * (t / dur) ** 2); // retumbar creciente
+      sub.textContent = `«${line ?? ch.sk.name}»\n${ch.sk.name} · ${Math.max(0, dur - t).toFixed(1)} s`; sub.style.opacity = "1";
+    }
+  }
+
+  // ================= Cámara de cine (solo quien lanza) =================
+  const cine = { on: false, hold: 0, t: 0, dur: 1, c: v3(), yaw0: 0, style: "ground" as "ground" | "storm" | "king" | "ygg" | "creation", focus: v3(), k: 0, fov0: 0, dir: v3(0, 0, 1), id: -1 };
+  function startCine(ch: Chan) {
+    Object.assign(cine, { on: true, hold: 0, t: 0, dur: ch.dur, id: ch.id, yaw0: Math.atan2(camera.position.x - ch.c.x, camera.position.z - ch.c.z) });
+    cine.c.copy(ch.c);
+    cine.style = ch.key === "ecatombe" ? "storm" : ch.key === "purgatory" || ch.key === "divine_sword" ? "king" : ch.key === "yggdrasil" ? "ygg" : ch.key === "creation" ? "creation" : "ground";
+    if (ch.key === "purgatory" && ch.king) cine.focus.copy(ch.king.root.position);
+    else if (ch.key === "divine_sword") cine.focus.copy(ch.at);
+    else if (ch.key === "yggdrasil") cine.focus.copy(ch.at);
+    else if (ch.key === "creation") { cine.focus.copy(ch.c).setY(2.2); cine.dir.copy(ch.dir); }
+  }
+  function holdCine(sec: number) { cine.hold = sec; }
+  function stopCine() { cine.on = false; cine.hold = 0; sub.style.opacity = "0"; }
+  const lookTmp = v3(), fwdTmp = v3();
+  let hudDim = false;
+  /** Después de colocar la cámara normal: la lleva (suave) al plano de cine. Devuelve 0..1 (cuánto manda el cine). */
+  function cameraCine(dt: number): number {
+    const ch = chans.get(cine.id);
+    if (cine.hold > 0) { cine.hold -= dt; cine.t += dt; if (cine.hold <= 0) stopCine(); }
+    else if (cine.on) cine.t = ch?.t ?? cine.t;
+    if (prisonSub && performance.now() < prisonSub.until) { sub.textContent = "…y entre las raíces del mundo, envejecerá hasta el fin de sus días."; sub.style.opacity = "1"; }
+    else if (!ch?.mine) sub.style.opacity = "0";
+    cine.k = clamp01(cine.k + (cine.on ? dt / 1.3 : -dt / 0.9));
+    const e = cine.k * cine.k * (3 - 2 * cine.k);
+    const bh = `${11 * e}vh`; barT.style.height = bh; barB.style.height = bh;
+    if (e > 0 || hudDim) { hudDim = e > 0; for (const hid of HUD_IDS) { const el = document.getElementById(hid); if (el) el.style.opacity = e > 0 ? String(1 - e) : ""; } } // solo mientras hay cine (y una vez al salir)
+    if (e <= 0) { if (cine.fov0 > 0) { camera.fov = cine.fov0; camera.updateProjectionMatrix(); cine.fov0 = 0; } return 0; }
+    if (cine.fov0 <= 0) cine.fov0 = camera.fov;
+    if (ch?.creator) cine.focus.copy(ch.creator.gap);
+    const c = cine.c, f = cine.focus, fov0 = cine.fov0, u = clamp01(cine.t / cine.dur);
+    let cp: THREE.Vector3, lk: THREE.Vector3, fov = fov0;
+    const kd = v3(f.x - c.x, 0, f.z - c.z); if (kd.lengthSq() < 1e-4) kd.set(0, 0, 1); kd.normalize();
+    const side = v3(-kd.z, 0, kd.x);
+    if (cine.style === "ygg") {
+      if (cine.hold > 0) { // las raíces atrapan al pecador y la cámara baja con él a la cárcel de raíces
+        const tt = 6.6 - cine.hold;
+        if (tt < 1.5) { cp = f.clone().addScaledVector(kd, -16).addScaledVector(side, 9).setY(5); lk = f.clone().setY(1.5); }
+        else if (tt < 2.8) { const dn = smooth(1.5, 2.8, tt); cp = f.clone().addScaledVector(kd, -16).addScaledVector(side, 9).setY(lerp(5, -46, dn)); lk = f.clone().setY(lerp(1.5, -50, dn)); }
+        else { const orb = (tt - 2.8) * 0.12; cp = f.clone().addScaledVector(kd, -Math.cos(orb) * 26).addScaledVector(side, Math.sin(orb) * 26).setY(-44); lk = f.clone().setY(-49); }
+        fov = fov0 + 14;
+      } else { // detrás del bárbaro, mirando cómo crece el árbol
+        cp = c.clone().addScaledVector(kd, -lerp(10, 60, u)).addScaledVector(side, lerp(8, 25, u)).setY(lerp(3, 10, u));
+        lk = f.clone().setY(lerp(4, 50, smooth(0.3, 1, u))); fov = fov0 + 14 * u;
+      }
+    } else if (cine.style === "creation") {
+      // primero desde detrás del mago, mirando al cielo por donde baja la mano; luego el fresco, de perfil y cerrado
+      // sobre los dos dedos que casi se tocan; al soltarlo, la cámara se aleja hacia el mediodía
+      const kd3 = cine.dir, side3 = v3(kd3.z, 0, -kd3.x);
+      const profile = f.clone().addScaledVector(side3, 11).add(v3(0, 0.8, 0)).addScaledVector(kd3, -0.6);
+      if (cine.hold > 0) {
+        const s3 = smooth(1.3, CREATION_HOLD, CREATION_HOLD - cine.hold);
+        cp = profile.clone().lerp(c.clone().addScaledVector(side3, 38).addScaledVector(kd3, -22).setY(16), s3);
+        lk = f.clone().lerp(c.clone().addScaledVector(kd3, 40).setY(34), s3); fov = lerp(fov0 - 12, fov0 + 8, s3);
+      } else {
+        const s3 = smooth(0.42, 0.78, u), hand = ch?.creator ? ch.creator.god.group.position.clone().setY(ch.creator.god.group.position.y + 4) : f.clone().setY(f.y + 20);
+        const behind = c.clone().addScaledVector(kd3, -7).addScaledVector(side3, 2.5).setY(1.2);
+        cp = behind.lerp(profile.clone().addScaledVector(side3, lerp(9, 0, s3)), s3);
+        lk = hand.lerp(f, smooth(0.3, 0.7, u)); fov = lerp(fov0 + 6, fov0 - 12, s3);
+      }
+    } else if (cine.style === "king" && cine.hold <= 0) { // por encima del hombro, mirando al rey (o al cielo que se abre)
+      cp = c.clone().addScaledVector(kd, -lerp(9, 15, u)).addScaledVector(side, lerp(4, 6, u)).setY(lerp(2.5, 4, u));
+      lk = f.clone().setY(lerp(2, 22, smooth(0.25, 0.75, u))); fov = fov0 + 10 * u;
+    } else if (cine.style !== "storm" && cine.hold > 0) { // plano general cercano de los hechizos de suelo
+      const uu = clamp01((3.4 - cine.hold) / 3.4), ang = cine.yaw0 + 0.9 + uu * 0.4, dd = lerp(42, 58, 1 - (1 - uu) ** 2);
+      cp = c.clone().add(v3(Math.sin(ang) * dd, lerp(12, 20, uu), Math.cos(ang) * dd)); lk = c.clone().setY(6); fov = fov0 + 10;
+    } else if (cine.style !== "storm") { // órbita lenta en contrapicado mientras recita
+      const ang = cine.yaw0 + u * 1.2, dd = lerp(12, 36, smooth(0, 1, u));
+      cp = c.clone().add(v3(Math.sin(ang) * dd, lerp(1.5, 9, u), Math.cos(ang) * dd)); lk = c.clone().setY(lerp(3, 8, u)); fov = fov0 + 8 * u;
+    } else if (cine.hold > 0) { // tormenta: se aleja y mira al centro del impacto
+      const uu = clamp01((3.4 - cine.hold) / 3.4), ang = cine.yaw0 + 1.2 + uu * 0.35, dd = lerp(75, 105, 1 - (1 - uu) ** 2);
+      cp = c.clone().add(v3(Math.sin(ang) * dd, lerp(6, 14, uu), Math.cos(ang) * dd)); lk = c.clone().setY(lerp(36, 30, uu)); fov = fov0 + 14;
+    } else {
+      const ang = cine.yaw0 + u * 1.2, dd = lerp(14, 78, smooth(0, 1, u));
+      cp = c.clone().add(v3(Math.sin(ang) * dd, lerp(1, 5, u), Math.cos(ang) * dd)); lk = c.clone().setY(lerp(3, 38, u ** 1.2)); fov = fov0 + 14 * u;
+    }
+    camera.getWorldDirection(fwdTmp); lookTmp.copy(camera.position).addScaledVector(fwdTmp, 30);
+    camera.position.lerp(cp, e);
+    lookTmp.lerp(lk, e);
+    if (camera.position.distanceTo(lookTmp) > 0.5) camera.lookAt(lookTmp);
+    camera.fov = lerp(fov0, fov, e); camera.updateProjectionMatrix();
+    return e;
+  }
+
+  const scaleFor = () => innerHeight * Math.min(devicePixelRatio, 2) / 1.05;
+  return {
+    /** ¿Estás conjurando? (la tecla de otra habilidad no hace nada). */
+    get busy() { return chans.get(d.myId())?.mine ?? false; },
+    /** Evento «chant»: `id` empieza a conjurar. */
+    chant: startChant,
+    /** Evento «chantEnd»: el conjuro de `id` se rompe. */
+    breakChant: (id: number) => breakChant(id),
+    /** Evento «cast» de una definitiva épica (o del torbellino): el golpe. `pos`: pies de quien la lanza ahora. */
+    release(id: number, sk: SkillDef, pos: THREE.Vector3) {
+      const key = epicKey(sk); if (!key) return;
+      if (key === "tornado") { const s = EPICS.tornado.shout; if (s) { d.bubble(id, s); if (id === d.myId()) d.log(`«${s}»`, "#ffcc80"); } return; }
+      const ch = chans.get(id);
+      if (ch) endChant(ch, true);
+      const radius = key === "creation" ? sk.radius ?? 150 : epicRadius(sk), c = ch?.c ?? pos.clone().setY(0);
+      switch (key) {
+        case "purgatory": purgatory(c, radius); break;
+        case "ecatombe": ecatombe(c, radius, ch?.storm); break;
+        case "blizzard": iceAge(c, radius); if (ch?.ice) fadeOut(ch.ice, 1.5, 6); break;
+        case "deluge": tsunami(c, radius); if (ch?.water) fadeOut(ch.water, 1.5, 3); break;
+        case "divine_sword": divineSword(ch?.at ?? c.clone().add(v3(0, 0, 9)), radius, ch?.rift); break;
+        case "yggdrasil": { if (ch?.mine) prisonSub = { until: 0 }; yggdrasil(c, ch?.at ?? c.clone().add(v3(0, 0, 10)), radius, ch?.tree); break; }
+        case "creation": creation(c, radius, ch?.creator, id === d.myId()); break;
+      }
+      if (ch?.creator) creators.add(ch.creator);
+    },
+    /** Evento «weather»: el cielo de todo el mapa cambia unos minutos. */
+    weather(kind: WeatherKind, sec: number, text?: string) { d.weather.start(kind, sec); if (text) d.log(text, "#ffd99a"); },
+    /** Cada fotograma (antes de la cámara de cine). */
+    update(dt: number) {
+      tasks.update(dt);
+      for (const ch of chans.values()) {
+        tickChant(ch, dt);
+        if (ch.creator) placeCreator(ch.creator, ch, d.actor(ch.id), dt);
+      }
+      for (const C of creators) placeCreator(C, undefined, undefined, dt);
+      for (const r of rains) stepRain(r, dt);
+      parts.update(dt, scaleFor());
+    },
+    /** Tras colocar la cámara normal: plano de cine de tu conjuro (0: no manda). */
+    camera: cameraCine,
+    stats: () => ({ chans: chans.size, tasks: tasks.size, objs: root.children.length }),
+  };
+}
+export type Epic = ReturnType<typeof createEpic>;

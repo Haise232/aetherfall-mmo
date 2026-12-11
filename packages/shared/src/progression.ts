@@ -17,7 +17,13 @@ export const ULTIMATES: Record<ClassId, SkillDef> & Record<string, SkillDef> = {
   mage: { name: "Lluvia de meteoros", desc: "Haces caer fuego del cielo sobre todos los enemigos que te rodean y los deja ardiendo.", cd: 30, kind: "aoe", radius: 7, mult: 2.2, stun: 1, anim: "Spellcast_Long", element: "fire" },
   rogue: { name: "Danza de cuchillas", desc: "Un torbellino de cuchilladas alcanza a todos los enemigos a tu alrededor.", cd: 24, kind: "aoe", radius: 4.5, mult: 2.6, anim: "Dualwield_Melee_Attack_Slice", element: "physical" },
   "Paladín": { name: "Juicio divino", desc: "La luz de la diosa estalla a tu alrededor: daña, aturde y te cura un 20 %.", cd: 30, kind: "aoe", radius: 6, mult: 2.8, stun: 2, heal: 0.2, anim: "1H_Melee_Attack_Slice_Horizontal", element: "light" },
-  "Mago de la Luz": { name: "Juicio solar", desc: "Un sol en miniatura arrasa a los enemigos cercanos y te cura un 20 %.", cd: 30, kind: "aoe", radius: 8, mult: 2.8, heal: 0.2, anim: "Spellcast_Long", element: "light" },
+  // La Creación sustituye al Juicio solar (misma casilla «u»: los rangos guardados se conservan)
+  "Mago de la Luz": { name: "La Creación", desc: "El cielo se abre y la mano del Creador desciende hasta casi rozar la tuya: cura por completo a todos los jugadores en un radio inmenso y hace de día, con un sol radiante, sobre todo Valdoria.", cd: 60, kind: "heal", radius: 150, heal: 1, anim: "Spellcast_Long", element: "light", vfx: "creation" },
+  // ---- escuelas elementales del mago (ver classes.ts) ----
+  "Mago de Fuego": { name: "El Purgatorio", desc: "Pactas con el rey del infierno: un anillo de fuego sagrado arrasa y quema todo a tu alrededor.", cd: 32, kind: "aoe", radius: 9.5, mult: 2.6, stun: 1, anim: "Spellcast_Long", element: "fire", vfx: "purgatory" },
+  "Mago de Hielo": { name: "Invierno eterno", desc: "Congelas el campo de batalla: un glaciar brota del suelo, gran daño y congelación a todo el que te rodea.", cd: 30, kind: "aoe", radius: 9, mult: 2.2, stun: 3, anim: "Spellcast_Long", element: "frost", vfx: "blizzard" },
+  "Mago de Rayo": { name: "Ecatombe", desc: "El cielo se cubre de nubes, empieza a llover y un rayo gigante cae sobre el campo destruyendo a los enemigos.", cd: 34, kind: "aoe", radius: 12, mult: 3, stun: 2.5, anim: "Spellcast_Long", element: "lightning", vfx: "ecatombe" },
+  "Mago de Agua": { name: "Diluvio", desc: "Una ola gigante de agua bendita arrasa el campo y te cura a ti y a tus aliados.", cd: 32, kind: "aoe", radius: 9, mult: 1.9, heal: 0.15, stun: 1.5, anim: "Spellcast_Long", element: "water", vfx: "deluge" },
 };
 
 // ---- Habilidades alternativas: cada casilla (1–3) tiene la de siempre y dos más que se desbloquean ----

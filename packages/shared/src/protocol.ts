@@ -6,6 +6,7 @@ import type { MobId } from "./mobs";
 import type { Pose } from "./parks";
 import type { TeleShape } from "./combat";
 import type { ElementId } from "./elements";
+import type { WeatherKind } from "./epic";
 
 export const TICK_HZ = 20;
 export const TICK_MS = 1000 / TICK_HZ;
@@ -160,6 +161,11 @@ export type GameEvent =
   | { e: "jump"; id: number }
   | { e: "cast"; id: number; slot: number; k?: string; to?: number; chain?: number[] } // habilidad lanzada con éxito (k: su clave, ver skillKey; to: objetivo; chain: saltos del rayo en orden)
   | { e: "heal"; id: number; amount: number }
+  // definitiva épica (ver epic.ts): `id` empieza a conjurar la habilidad `k` de la casilla `slot` durante `dur` s desde (x, z),
+  // mirando a `ry`; `at`: punto que señala (pecador del paladín, árbol del bárbaro). Al acabar llega su «cast»; si se rompe, «chantEnd».
+  | { e: "chant"; id: number; slot: number; k: string; dur: number; x: number; z: number; ry: number; at?: [number, number] }
+  | { e: "chantEnd"; id: number }
+  | { e: "weather"; kind: WeatherKind; sec: number; text?: string } // un hechizo cambia el cielo de todo el mapa (para todos)
   | { e: "bless"; id: number; transformed?: true } // la diosa bendice a quien reza (transformed: cambió de forma)
   | { e: "note"; to: number; text: string } // aviso privado (p. ej. "este banco de peces está agotado")
   | { e: "emote"; id: number; anim: string; text?: string } // gesto (/saludar...); text: "saluda" para el chat

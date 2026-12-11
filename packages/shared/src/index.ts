@@ -18,3 +18,4 @@ export * from "./travel";
 export * from "./shop";
 export * from "./castleRooms";
 export * from "./ships";
+export * from "./epic";

@@ -3,7 +3,7 @@
 // Decisiones y cifras (primer ajuste, opinión de diseño): docs/adr/002-combate.md, sección «Habilidades y elementos».
 // No importa nada del resto de shared (classes.ts importa de aquí) para evitar ciclos.
 
-export type ElementId = "fire" | "frost" | "lightning" | "arcane" | "light" | "shadow" | "physical";
+export type ElementId = "fire" | "frost" | "lightning" | "water" | "arcane" | "light" | "shadow" | "physical";
 
 export interface ElementDef {
   name: string; // como se muestra («Fuego»)
@@ -15,6 +15,7 @@ export const ELEMENTS: Record<ElementId, ElementDef> = {
   fire: { name: "Fuego", color: 0xff6a1f, glow: 0xffd27a, desc: "Quema: 30 % más del golpe en 3 s (no se acumula, se renueva)." },
   frost: { name: "Escarcha", color: 0x7cc8ff, glow: 0xe6f6ff, desc: "Ralentiza un 40 % a las criaturas durante 3 s (si además congela, al descongelarse)." },
   lightning: { name: "Rayo", color: 0x9fb4ff, glow: 0xf4f6ff, desc: "Salta a 2 enemigos más a menos de 6 m con el 60 % del daño." },
+  water: { name: "Agua", color: 0x3c8fc4, glow: 0xbfe5ff, desc: "Empapa y ralentiza un 40 % a las criaturas durante 3 s: las olas golpean y desestabilizan." },
   arcane: { name: "Arcano", color: 0xb36bff, glow: 0xf0dcff, desc: "+15 % de daño a objetivos quemados, ralentizados o aturdidos." },
   light: { name: "Luz", color: 0xffd36a, glow: 0xfff6da, desc: "Luz sagrada: cura y deslumbra." },
   shadow: { name: "Sombra", color: 0x6a5a8f, glow: 0xcfc4ff, desc: "Golpe desde las sombras." },
