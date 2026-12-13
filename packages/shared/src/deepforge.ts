@@ -142,5 +142,7 @@ for (let x = DEEP_STAIRS.x0 + DEEP_STAIRS.len + 4; x < TUNNEL.x1 - 1; x += 8) fo
 /** Puntos de aparición extra de criaturas en las tierras altas (además de su zona de siempre). */
 export const HIGHLAND_MOB_ZONES = {
   skeleton: { x: 268, z: -86, r: 15, count: 6 },
+  // (mismo claro que el guerrero: no cambia el bosque ni los índices de TREES)
+  skeleton_rogue: { x: 268, z: -86, r: 15, count: 2 }, skeleton_mage: { x: 268, z: -86, r: 15, count: 2 }, skeleton_minion: { x: 268, z: -86, r: 15, count: 3 },
   troll: { x: 300, z: 84, r: 16, count: 4 },
 } as const;

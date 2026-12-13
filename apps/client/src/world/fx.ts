@@ -55,7 +55,7 @@ const arrowFletch = new THREE.BoxGeometry(0.1, 0.008, 0.16).translate(0, 0, -0.3
 const arrowWood = new THREE.MeshBasicMaterial({ color: 0x8a5a2b }), arrowIron = new THREE.MeshBasicMaterial({ color: 0xb8bcc4 }), arrowFeather = new THREE.MeshBasicMaterial({ color: 0xe9e2cf, side: THREE.DoubleSide });
 export function createFx(scene: THREE.Scene) {
   const items: Item[] = [];
-  const glowPool = makePool(scene, 160, true), dirtPool = makePool(scene, 160, false);
+  const glowPool = makePool(scene, 420, true), dirtPool = makePool(scene, 420, false); // (también las usa envFx: brasas, humo, polvo y hojas)
   /** Emite una partícula. Velocidad en m/s, vida en s, `grow`: cuánto crece el tamaño a lo largo de la vida. */
   const emit = (p: Pool, x: number, y: number, z: number, vx: number, vy: number, vz: number, color: number, size: number, life: number, o: { grow?: number; grav?: number; drag?: number; alpha?: number } = {}) => {
     const i = p.next; p.next = (p.next + 1) % p.life.length;
@@ -88,6 +88,10 @@ export function createFx(scene: THREE.Scene) {
   const add = (m: Obj, dur: number, step: Item["step"], delay = 0, own = false) => { m.renderOrder = 8; m.visible = delay <= 0; scene.add(m); items.push({ m, t: -delay, dur, own, step }); step(0, m); };
   const glow = (color: number, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
   const api = {
+    /** Partícula suelta para otros módulos (envFx): `glow` = aditiva (brasas, chispas), si no, polvo o humo. */
+    particle(glow: boolean, x: number, y: number, z: number, vx: number, vy: number, vz: number, color: number, size: number, life: number, o: { grow?: number; grav?: number; drag?: number; alpha?: number } = {}) {
+      emit(glow ? glowPool : dirtPool, x, y, z, vx, vy, vz, color, size, life, o);
+    },
     /** Anillo que crece hasta `radius` y se desvanece. */
     ring(x: number, z: number, radius: number, color: number, dur = 0.45, y = 0.14, delay = 0) {
       const m = new THREE.Mesh(ringGeo, mat(color)); m.position.set(x, y, z);
@@ -174,6 +178,50 @@ export function createFx(scene: THREE.Scene) {
           }, 1.2, true);
         }
       }
+    },
+    /**
+     * Cambio de forma del administrador (Ñ): como la bendición pero del color de la clase nueva y sin
+     * estatua: rayo del cielo, columna de luz, ondas, espiral de chispas y, en las formas bendecidas, alas.
+     */
+    transform(pos: THREE.Vector3, color: number, wings: boolean) {
+      const WHITE = 0xfff6da, x = pos.x, z = pos.z, D = 3.2;
+      api.beam(new THREE.Vector3(x, 13, z), new THREE.Vector3(x, 1.2, z), WHITE, 0.14, 0.8);
+      api.beam(new THREE.Vector3(x, 13, z), new THREE.Vector3(x, 1.2, z), color, 0.4, 1.1, 0.08);
+      // columna de luz del color de la clase: crece, respira y se apaga
+      for (const [r, op, col] of [[1.3, 0.15, color], [0.7, 0.2, WHITE]] as const) {
+        const H = 12, g = new THREE.CylinderGeometry(r * 0.85, r, H, 24, 1, true); g.translate(0, H / 2, 0);
+        const m = new THREE.Mesh(g, glow(col, op)); m.position.set(x, 0.05, z);
+        add(m, D, (k, o) => {
+          const grow = Math.min(1, k * 8), fade = k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3, w = (0.25 + 0.75 * grow) * (1 + Math.sin(k * 40) * 0.05) * (0.6 + 0.4 * fade);
+          o.scale.set(w, grow, w); (o.material as THREE.MeshBasicMaterial).opacity = op * fade;
+        }, 0.25, true);
+      }
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(1, 32).rotateX(-Math.PI / 2), glow(WHITE, 0.8)); disc.position.set(x, 0.16, z);
+      add(disc, 0.9, (k, o) => { o.scale.setScalar(0.4 + k * 3.2); (o.material as THREE.MeshBasicMaterial).opacity = 0.8 * (1 - k); }, 0.25, true);
+      for (let i = 0; i < 5; i++) {
+        const m = new THREE.Mesh(ringGeo, glow(i % 2 ? WHITE : color)); m.position.set(x, 0.15 + i * 0.01, z);
+        add(m, 1.1, (k, o) => { const e = 1 - (1 - k) * (1 - k); o.scale.setScalar(Math.max(0.01, (2.6 + i * 0.8) * e)); (o.material as THREE.MeshBasicMaterial).opacity = 1 - k * k; }, 0.3 + i * 0.4);
+      }
+      // chispas que suben en doble espiral
+      const N = 110, arr = new Float32Array(N * 3), seed = Array.from({ length: N }, (_, i) => ({ a: (i / N) * Math.PI * 10 + (i % 2) * Math.PI, r: 0.5 + ((i * 37) % 23) / 23 * 1.1, o: i / N, s: 0.7 + ((i * 13) % 7) / 7 * 0.6 }));
+      const pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.BufferAttribute(arr, 3));
+      const pts = new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xffe9a8, size: 0.16, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true }));
+      pts.frustumCulled = false;
+      add(pts, D + 0.6, (k, o) => {
+        const tt = k * (D + 0.6);
+        for (let i = 0; i < N; i++) {
+          const p = seed[i]!, life = (tt * 0.42 * p.s + p.o) % 1, a = p.a + tt * 2.4, rr = p.r * (1 - life * 0.55);
+          arr[i * 3] = x + Math.cos(a) * rr; arr[i * 3 + 1] = 0.1 + life * 5.5; arr[i * 3 + 2] = z + Math.sin(a) * rr;
+        }
+        (o.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+        (o.material as THREE.PointsMaterial).opacity = k < 0.75 ? 1 : 1 - (k - 0.75) / 0.25;
+      }, 0.25, true);
+      // pétalos de luz que saltan alrededor
+      for (let i = 0; i < 26; i++) {
+        const a = (i / 26) * Math.PI * 2, v = 2 + (i % 5) * 0.5;
+        emit(glowPool, x, 0.4 + (i % 3) * 0.5, z, Math.cos(a) * v, 2.2 + (i % 4) * 0.7, Math.sin(a) * v, i % 3 ? color : WHITE, 0.1, 0.8, { grav: 5, grow: 1.2 });
+      }
+      if (wings) api.bless(pos, new THREE.Vector3(x, 13, z), true); // alas de luz para las formas bendecidas
     },
     /**
      * Impacto en (x, y, z), a la altura del pecho: destello breve y unas pocas partículas según el material de quien lo

@@ -773,7 +773,7 @@ function createHumans(scene: THREE.Scene) {
     return { kind: "Knight", show: ["Knight_Cape"], tint };
   };
   const mk = (role: Role, x: number, z: number, heading: number, look: Look, scale = 0.94 + R() * 0.12): Npc => {
-    const body = new Character(look, { shadow: false, scale });
+    const body = new Character(look, { shadow: false, scale, gait: (["A", "B", "C"] as const)[Math.floor(Math.random() * 3)] });
     body.group.visible = false; scene.add(body.group);
     const n: Npc = { role, x, z, heading, speed: 1.1 + R() * 0.6, at: 0, comp: -1, path: [], lane: R() * 2 - 1, wait: R() * 4, body, hidden: false, idx: npcs.length, tx: x, tz: z };
     npcs.push(n); return n;

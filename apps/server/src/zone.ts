@@ -1,5 +1,5 @@
 import {
-  ADMIN_LEVEL, ADMIN_JOB_LEVEL, ADMIN_COINS, ADMIN_FORMS, maxedSkills, styleOf, BUFFS, EMOTES, WORLD_EVENTS, START_SKILLS, equippedSkills, skillKey, skillOptions, canRankUp, freePoints, validSkills, SKILL_SLOTS, type SkillState, RARITIES, baseItem, rollRichness, FLY, GATHER, REST_AFTER_HIT, REST_REGEN, SEATS, SEAT_RANGE, TOWNSFOLK_SEATS, GATHER_NODES, GATHER_TOOL, FISHING, fishBiteDelay, RHYTHM, hasRhythm, rhythmAt, GATHER_RARE_XP, GATHER_XP, ITEMS, RARE_GATHER, gatherOfJob, gatherTime, rollGather, MOB, MOB_IDS, MOB_SPAWN_POINTS, mobOf, type MobId, NPCS, PLAYER, QUESTS, SPAWN_POINT, TALK_RANGE, TICK_MS, blessedLook, classOf, clampXZ, clampFlyY, DEEP_SPAWN, HIGHLANDS_X, DEEP_REGION_X, inIslesRegion, PORT_SPAWN, gateAt, TRAVEL_COOLDOWN, type TravelGate, isBoat, type BoatId, BOAT_BOW, BOAT_BEAM, boatFits, SHOPS, SHOP_RANGE, fishPrice, RODS, bestRod, hasTool, DEEP_ROD_TIER, dist, inSafeZone, jobOf, jobXpForNext, npcOf, playerStats, questOf, resumeMain, questLock, questDone, turnInOf, offersOf, MAX_SIDE_QUESTS, type QuestDef, resolveCollisions, skillsOf, MOUNTS, mountOf, SWIM, inWater, LAKE, MARKET_RANGE, DRAGON, DRAGON_LAIR, type MountId, MARKET_RATE_MS, isTradable, passiveOf, stepMover, validLook, xpForNext, VIEW_RADIUS,
+  envOfArea, treesIn, setTreeDown, TREE_REGROW_SEC, ADMIN_LEVEL, ADMIN_JOB_LEVEL, ADMIN_COINS, ADMIN_FORMS, maxedSkills, styleOf, BUFFS, EMOTES, WORLD_EVENTS, START_SKILLS, equippedSkills, skillKey, skillOptions, canRankUp, freePoints, validSkills, SKILL_SLOTS, type SkillState, RARITIES, baseItem, rollRichness, FLY, GATHER, REST_AFTER_HIT, REST_REGEN, SEATS, SEAT_RANGE, TOWNSFOLK_SEATS, GATHER_NODES, GATHER_TOOL, FISHING, fishBiteDelay, RHYTHM, hasRhythm, rhythmAt, GATHER_RARE_XP, GATHER_XP, ITEMS, RARE_GATHER, gatherOfJob, gatherTime, rollGather, MOB, MOB_IDS, MOB_SPAWN_POINTS, mobOf, type MobId, NPCS, PLAYER, QUESTS, SPAWN_POINT, TALK_RANGE, TICK_MS, blessedLook, classOf, clampXZ, clampFlyY, DEEP_SPAWN, HIGHLANDS_X, DEEP_REGION_X, inIslesRegion, PORT_SPAWN, gateAt, TRAVEL_COOLDOWN, type TravelGate, isBoat, type BoatId, BOAT_BOW, BOAT_BEAM, boatFits, SHOPS, SHOP_RANGE, fishPrice, RODS, bestRod, hasTool, DEEP_ROD_TIER, dist, inSafeZone, jobOf, jobXpForNext, npcOf, playerStats, questOf, resumeMain, questLock, questDone, turnInOf, offersOf, MAX_SIDE_QUESTS, type QuestDef, resolveCollisions, skillsOf, MOUNTS, mountOf, SWIM, inWater, LAKE, MARKET_RANGE, DRAGON, DRAGON_LAIR, type MountId, MARKET_RATE_MS, isTradable, passiveOf, stepMover, validLook, xpForNext, VIEW_RADIUS,
   DODGE, COMBO, dodgeStep, inTeleZone, type MobDef, type TeleZone,
   ARCANE_BONUS, BURN, CHAIN, SLOW, FX_BURN, FX_SLOW, burnTickDmg, chainTargets, elementOf, type ElementId,
   castTime, epicOf, epicRadius,
@@ -618,10 +618,12 @@ export class Zone {
         this.sendInv(p); this.save(p);
         break;
       }
-      case "adminForm": { // Ñ: el administrador pasa a la siguiente clase o forma, en cualquier sitio
+      case "adminForm": { // Ñ: el administrador elige clase o forma en el selector (sin `form`: la siguiente), en cualquier sitio
         if (!p.persistent || p.dead || !this.isAdmin(p) || !p.look) return;
         const cur = ADMIN_FORMS.findIndex(([c, st]) => c === p.look![0] && st === p.look![1]);
-        const [cls, style] = ADMIN_FORMS[(cur + 1) % ADMIN_FORMS.length]!;
+        const pick = Number.isInteger(msg.form) && msg.form! >= 0 && msg.form! < ADMIN_FORMS.length ? msg.form! : (cur + 1) % ADMIN_FORMS.length; // la elegida en el selector o la siguiente
+        if (pick === cur) return;
+        const [cls, style] = ADMIN_FORMS[pick]!;
         p.look = [cls, style, p.look[2]];
         p.skills = maxedSkills(p.look);
         this.adminMax(p);
@@ -872,6 +874,7 @@ export class Zone {
       const r = epicRadius(sk), pull = epicOf(sk)?.pull;
       if (pull) for (const t of this.ents.values()) if (t.kind === "mob" && this.hostile(p, t) && dist(p.x, p.z, t.x, t.z) <= pull) { t.pull = { x: p.x, z: p.z, left: epicOf(sk)?.pullSec ?? 2 }; this.cancelTele(t); }
       for (const t of [...this.ents.values()]) if (this.hostile(p, t) && dist(p.x, p.z, t.x, t.z) <= r) this.damage(p, t, sk.mult, sk.stun, true, false, { el });
+      this.fellTrees(p.x, p.z, sk);
       heal();
       return null;
     }
@@ -901,6 +904,16 @@ export class Zone {
     }
     heal();
     return id;
+  }
+  /** Árboles derribados o quemados: índice de TREES → tick en que vuelven a crecer y cómo cayeron. */
+  private treeDown = new Map<number, { until: number; how: 1 | 2 }>();
+  /** El área de la habilidad derriba (golpes, olas) o quema los árboles cercanos (ver env.ts); dejan de chocar. */
+  private fellTrees(x: number, z: number, sk: SkillDef) {
+    const env = envOfArea(sk); if (!env.fell) return;
+    const trees = treesIn(x, z, env.fellR); if (!trees.length) return;
+    const until = this.tick + Math.round(TREE_REGROW_SEC / DT);
+    for (const i of trees) { this.treeDown.set(i, { until, how: env.fell }); setTreeDown(i, true); }
+    this.events.push({ e: "fell", trees, x, z, how: env.fell });
   }
   /** Saltos de la última cadena de rayo lanzada (los recoge el evento `cast`). */
   private lastChain: number[] = [];
@@ -1500,9 +1513,11 @@ export class Zone {
     const down: number[] = [];
     const rich: number[] = [];
     for (let i = 0; i < this.nodeUp.length; i++) { if (this.nodeUp[i]! > this.tick) down.push(i); else if (this.nodeRich[i]) rich.push(i, this.nodeRich[i]!); }
+    const felled: number[] = [];
+    for (const [i, t] of this.treeDown) { if (t.until <= this.tick) { this.treeDown.delete(i); setTreeDown(i, false); } else felled.push(i, t.how); } // vuelven a crecer
     const events = this.events;
     this.events = [];
-    this.sendSnapshots(events, down.length ? down : undefined, rich.length ? rich : undefined);
+    this.sendSnapshots(events, down.length ? down : undefined, rich.length ? rich : undefined, felled.length ? felled : undefined);
   }
 
   /** Cada entidad se prepara una vez por tick (entera y sin campos fijos); los receptores comparten esos objetos. */
@@ -1535,12 +1550,13 @@ export class Zone {
       case "hit": return near(ev.from) || near(ev.to);
       case "death": return near(ev.id) || near(ev.killer);
       case "cast": return near(ev.id) || near(ev.to);
+      case "fell": { const r = this.ents.get(rid); return !!r && dist(r.x, r.z, ev.x, ev.z) <= VIEW_RADIUS; } // quien ve ese trozo de bosque
       default: return near(ev.id);
     }
   }
 
   /** Snapshot por receptor: solo lo cercano (VIEW_RADIUS; el jefe siempre), campos fijos solo cuando hacen falta y sus eventos. */
-  private sendSnapshots(events: GameEvent[], down: number[] | undefined, rich: number[] | undefined) {
+  private sendSnapshots(events: GameEvent[], down: number[] | undefined, rich: number[] | undefined, felled?: number[]) {
     const tick = this.tick;
     const { list, online } = this.wireEntities();
     for (const r of this.ents.values()) {
@@ -1562,7 +1578,7 @@ export class Zone {
       }
       if (memo.ents.size > out.length) for (const [id, m] of memo.ents) if (m.seen !== tick) memo.ents.delete(id); // lo que ya no se envía se olvida
       const evs = login || !events.length ? [] : events.filter(ev => this.eventFor(ev, r.id, memo!.ents));
-      this.send(r.id, { t: "snapshot", tick, entities: out, events: evs, down, rich, online });
+      this.send(r.id, { t: "snapshot", tick, entities: out, events: evs, down, rich, felled, online });
     }
   }
 }

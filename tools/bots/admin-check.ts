@@ -27,6 +27,11 @@ for (let i = 0; i < ADMIN_FORMS.length; i++) {
 }
 check("Ñ recorre todas las formas y vuelve al principio", new Set(seen).size === ADMIN_FORMS.length && seen.at(-1) === "knight:0", seen.join(" "));
 check("conserva el tono", p.look[2] === 1);
+const ri = ADMIN_FORMS.findIndex(([c]) => c === "ranger");
+z.handle(a, { t: "adminForm", form: ri });
+check("el selector elige una forma concreta (Explorador)", p.look[0] === "ranger" && allMaxed(p), `${p.look}`);
+z.handle(a, { t: "adminForm", form: 999 });
+check("una forma inexistente pasa a la siguiente", p.look[0] !== "ranger" || p.look[1] !== 0);
 
 const b = z.connect(); z.handle(b, { t: "join", name: "Normal" }); z.handle(b, { t: "create", cls: "rogue", style: 0, tone: 0 });
 const q = ents.get(b); z.handle(b, { t: "adminForm" });

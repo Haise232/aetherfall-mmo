@@ -17,8 +17,14 @@ const load = (kind: Kind) => {
   if (!p) { p = loader.loadAsync(`/models/${kind}.glb`); cache.set(kind, p); }
   return p;
 };
+// Clips compartidos de KayKit Character Animations 1.1 (mismos huesos y misma postura de reposo que todos los modelos):
+// gestos de reposo, guardias de combate, pasos distintos, saludo, vítores, faenas... Se añaden a los propios de cada modelo.
+let shared: Promise<THREE.AnimationClip[]> | undefined;
+export const sharedClips = () => (shared ??= loader.loadAsync("/models/anim/RigMedium.glb").then(g => g.animations, () => []));
 /** Precarga para que el primer personaje no aparezca con retraso. */
-export const preloadCharacters = (kinds: Kind[] = ["Mage", "Knight", "Rogue", "Rogue_Hooded", "Barbarian", "Ranger"]) => Promise.all(kinds.map(load));
+export const preloadCharacters = (kinds: Kind[] = ["Mage", "Knight", "Rogue", "Rogue_Hooded", "Barbarian", "Ranger"]) => { void sharedClips(); return Promise.all(kinds.map(load)); };
+/** Forma de andar (A, B o C): los vecinos eligen una al azar para que no anden todos igual. */
+export type Gait = "A" | "B" | "C";
 
 // Accesorios: nodo dentro del .glb y modelo que lo contiene.
 const ACCESSORY_OWNER: Record<string, Kind> = {
@@ -149,6 +155,8 @@ export class Character {
   private airborne = false;
   private armed = false;
   private pendingAttack = false;
+  /** Segundos que le quedan en guardia tras pelear, y hasta el próximo gesto de reposo. */
+  private fightT = 0; private fidgetT = 6 + Math.random() * 12;
   private flashT = 0;
   private praying = false;
   // nadar: el cuerpo se tumba y se hunde en el agua; brazos y piernas se mueven por código (no hay clip de nadar)
@@ -181,7 +189,7 @@ export class Character {
   private chantSaved = new Map<THREE.Object3D, { base: THREE.Quaternion; after: THREE.Quaternion }>();
   private chantBones?: Record<string, THREE.Object3D | undefined>;
 
-  constructor(look: Look, private opts: { shadow?: boolean; scale?: number } = {}) {
+  constructor(look: Look, private opts: { shadow?: boolean; scale?: number; gait?: Gait } = {}) {
     this.look = look;
     this.hitbox.position.y = 0.97;
     this.blob.position.y = 0.09; this.blob.renderOrder = 2;
@@ -202,7 +210,7 @@ export class Character {
 
   private async build(key: string) {
     const look = this.look;
-    const gltf = await load(look.kind);
+    const [gltf, extra] = await Promise.all([load(look.kind), sharedClips()]);
     if (this.lookKey !== key) return; // ya cambió otra vez mientras cargaba
     const model = SkeletonUtils.clone(gltf.scene);
     model.traverse(o => {
@@ -236,6 +244,7 @@ export class Character {
     this.mixer = new THREE.AnimationMixer(model);
     this.actions.clear(); this.current = ""; this.oneShot = "";
     for (const clip of gltf.animations) this.actions.set(clip.name, this.mixer.clipAction(clip));
+    for (const clip of extra) if (!this.actions.has(clip.name)) this.actions.set(clip.name, this.mixer.clipAction(clip)); // los del pack, sin pisar los propios
     this.mixer.addEventListener("finished", () => {
       if (this.pose && !this.praying && !(this.oneShot in POSE_UP)) { // ya sentado o tumbado (o acabó un gesto): vuelve al reposo
         const idle = POSE_CLIPS[this.pose][1]; this.oneShot = idle; this.play(idle, 0.15, false, 0.9); return;
@@ -332,19 +341,21 @@ export class Character {
     if (!this.mixer) { this.pendingAttack = true; return; }
     if (this.dead) return;
     const clip = this.look.kind === "Mage" ? "Spellcast_Shoot" : this.look.kind === "Ranger" ? "Ranged_Bow_Release" : this.armed ? (Math.random() < 0.5 ? "1H_Melee_Attack_Chop" : "1H_Melee_Attack_Slice_Diagonal") : "Unarmed_Melee_Attack_Punch_A";
-    this.oneShot = clip; this.play(clip, 0.08, true, 1.5);
+    this.oneShot = clip; this.play(clip, 0.08, true, 1.5); this.fightT = 6;
   }
   /** Animación de una habilidad (si el modelo la tiene). */
-  cast(clip: string) { if (this.dead || this.riding || !this.actions.has(clip)) return; this.oneShot = clip; this.play(clip, 0.08, true, 1.4); }
+  /** Gesto del chat (saludar, vítores...): como una habilidad pero sin ponerse en guardia. */
+  gesture(clip: string) { if (this.dead || this.riding || !this.actions.has(clip)) return; this.oneShot = clip; this.play(clip, 0.12, true, 1); this.fightT = 0; }
+  cast(clip: string) { if (this.dead || this.riding || !this.actions.has(clip)) return; this.oneShot = clip; this.play(clip, 0.08, true, 1.4); this.fightT = 6; }
   /** Reacción a un golpe: destello y, si no está haciendo otra cosa, gesto de dolor. */
   hurt() {
-    this.flashT = 1;
+    this.flashT = 1; this.fightT = 6;
     if (this.dead || this.riding || !this.mixer || this.oneShot) return;
     this.oneShot = "Hit_A"; this.play("Hit_A", 0.06, true, 1.6);
   }
   jump() { if (this.dead || this.riding || !this.mixer) return; this.oneShot = "Jump_Full_Short"; this.play("Jump_Full_Short", 0.08, true, 1.5); }
   /** Gesto puntual (vendedores que pregonan, etc.). */
-  emote(name: "Cheer" | "Interact" | "Use_Item" | "Throw") { if (this.dead || !this.mixer || this.oneShot) return; this.oneShot = name; this.play(name, 0.15, true); }
+  emote(name: "Cheer" | "Cheering" | "Waving" | "Interact" | "Use_Item" | "Throw" | (string & {})) { if (this.dead || !this.mixer || this.oneShot || !this.actions.has(name)) return; this.oneShot = name; this.play(name, 0.15, true); }
   /** Sentarse en un banco, en el suelo o tumbarse (null: levantarse). */
   setPose(p: "chair" | "floor" | "lie" | null) {
     if (p === this.pose) return;
@@ -379,6 +390,13 @@ export class Character {
   }
   get loaded() { return !!this.model; }
 
+  /** Guardia de combate según lo que lleva: arco tenso, puños en alto, arma a dos manos o escudo. */
+  private stance(): string {
+    const show = this.look.show, has = (n: string) => this.actions.has(n);
+    const c = this.look.kind === "Ranger" ? "Ranged_Bow_Idle" : this.look.kind === "Mage" ? "Idle"
+      : show.some(n => /Shield/.test(n)) ? "Melee_Blocking" : this.armed && !show.includes("Knife") ? "Melee_2H_Idle" : "Melee_Unarmed_Idle";
+    return has(c) ? c : "Idle";
+  }
   /** `speed`: velocidad real sobre el suelo en unidades/seg. */
   update(dt: number, speed: number) {
     if (!this.mixer) return;
@@ -412,9 +430,22 @@ export class Character {
       } else this.play("Idle", 0.25);
     }
     else if (!this.oneShot) {
-      if (speed < 0.35) this.play(this.armed && this.actions.has("Idle") ? "Idle" : "Idle", 0.22);
-      else if (speed < 3.2) this.play("Walking_A", 0.2, false, Math.max(0.6, speed / 1.7));
-      else this.play("Running_A", 0.18, false, Math.max(0.8, speed / 5.5));
+      const gait = this.opts.gait ?? "A";
+      if (speed < 0.35) {
+        this.fightT = Math.max(0, this.fightT - dt);
+        if (this.fightT > 0) this.play(this.stance(), 0.25); // tras pelear: en guardia unos segundos
+        else {
+          this.play("Idle", 0.22);
+          if ((this.fidgetT -= dt) <= 0) { // de vez en cuando cambia el peso, mira alrededor...
+            this.fidgetT = 9 + Math.random() * 16;
+            if (this.actions.has("Idle_B")) { this.oneShot = "Idle_B"; this.play("Idle_B", 0.35, true, 0.9 + Math.random() * 0.2); }
+          }
+        }
+      } else {
+        this.fidgetT = Math.max(this.fidgetT, 3);
+        if (speed < 3.2) this.play(this.actions.has("Walking_" + gait) ? "Walking_" + gait : "Walking_A", 0.2, false, Math.max(0.6, speed / 1.7));
+        else this.play(gait === "B" && this.actions.has("Running_B") ? "Running_B" : "Running_A", 0.18, false, Math.max(0.8, speed / 5.5));
+      }
     }
     this.mixer.update(dt);
     const sw = this.swim && !this.dead;

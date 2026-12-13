@@ -6,7 +6,7 @@ import { HIGHLAND_MOB_ZONES } from "./deepforge";
 import { LOOT_WOLF, type LootEntry } from "./items";
 import type { TeleShape } from "./combat";
 
-export type MobId = "wolf" | "boar" | "spider" | "bandit" | "skeleton" | "troll";
+export type MobId = "wolf" | "boar" | "spider" | "bandit" | "skeleton" | "troll" | "skeleton_minion" | "skeleton_rogue" | "skeleton_mage";
 
 export interface MobDef {
   id: MobId;
@@ -67,6 +67,25 @@ export const MOBS: Record<MobId, MobDef> = {
     radius: 1.2, xp: 180,
     special: { name: "Pisotón", shape: "circle", at: "self", wind: 1.2, cd: 10, mult: 2.2, r: 5, trigger: 4.5 }, zone: { ...MOB_ZONES.troll, count: 4, label: "al norte, detrás del castillo" },
     loot: [{ item: "stone_heart", chance: 0.5, min: 1, max: 1 }, { item: "plate_armor", chance: 0.07, min: 1, max: 1 }, { item: "war_axe", chance: 0.08, min: 1, max: 1 }],
+  },
+  // ---- KayKit Skeletons 1.1: comparten las ruinas del noreste y las de las Cumbres con el guerrero (mismo claro) ----
+  skeleton_minion: {
+    id: "skeleton_minion", name: "Esbirro esquelético", plural: "Esbirros esqueléticos", level: 7, hp: 120, damage: 11, speed: 3.3, range: 1.8, cooldown: 1.1, aggro: 13, leash: 22, respawnSec: 20,
+    radius: 0.45, xp: 60,
+    special: { name: "Acometida", shape: "line", at: "self", wind: 0.7, cd: 6, mult: 1.8, r: 0.8, len: 4, trigger: 4, dash: true }, zone: { ...MOB_ZONES.skeleton, count: 5, label: "en las ruinas del noreste" },
+    loot: [{ item: "ancient_bone", chance: 0.5, min: 1, max: 1 }],
+  },
+  skeleton_rogue: {
+    id: "skeleton_rogue", name: "Esqueleto acechador", plural: "Esqueletos acechadores", level: 10, hp: 200, damage: 22, speed: 3.6, range: 1.9, cooldown: 1, aggro: 14, leash: 24, respawnSec: 32,
+    radius: 0.45, xp: 125, flee: 0.2,
+    special: { name: "Tajo doble", shape: "cone", at: "self", wind: 0.8, cd: 7, mult: 2.2, r: 2.8, a: 1.2, trigger: 2.6 }, zone: { ...MOB_ZONES.skeleton, count: 3, label: "en las ruinas del noreste" },
+    loot: [{ item: "ancient_bone", chance: 0.6, min: 1, max: 2 }, { item: "chainmail", chance: 0.06, min: 1, max: 1 }],
+  },
+  skeleton_mage: {
+    id: "skeleton_mage", name: "Esqueleto hechicero", plural: "Esqueletos hechiceros", level: 11, hp: 170, damage: 20, speed: 2.6, range: 9, cooldown: 2, aggro: 15, leash: 22, respawnSec: 36,
+    radius: 0.5, xp: 150, kite: { min: 5, max: 8.5 },
+    special: { name: "Llama fatua", shape: "circle", at: "target", wind: 1.3, cd: 8, mult: 2.4, r: 2.2, trigger: 10 }, zone: { ...MOB_ZONES.skeleton, count: 3, label: "en las ruinas del noreste" },
+    loot: [{ item: "ancient_bone", chance: 0.6, min: 1, max: 2 }, { item: "war_axe", chance: 0.03, min: 1, max: 1 }],
   },
 };
 export const MOB_IDS = Object.keys(MOBS) as MobId[];

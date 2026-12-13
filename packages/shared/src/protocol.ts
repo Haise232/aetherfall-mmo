@@ -74,7 +74,7 @@ export type ClientMsg =
   | { t: "sit"; seat: number } // sentarse en un asiento de SEATS (cualquier movimiento te levanta)
   | { t: "skillUp"; slot: number; opt: number } // aprender o mejorar la opción `opt` de la casilla `slot` (0..3; la definitiva es la 3, opción 0)
   | { t: "skillPick"; slot: number; opt: number } // equipar en la casilla `slot` (0..2) una habilidad ya aprendida
-  | { t: "adminForm" } // administrador (Ñ): siguiente clase o forma, todo al máximo
+  | { t: "adminForm"; form?: number } // administrador (Ñ): la forma `form` de ADMIN_FORMS (sin ella, la siguiente), todo al máximo
   | { t: "skillReset" } // recuperar todos los puntos (fuera de combate)
   // casa de subastas (todos exigen estar a MARKET_RANGE del subastador; el servidor recalcula todo)
   | { t: "mkOpen" } // abrir la ventana: el servidor responde con mkState (y entrega lo comprado pendiente)
@@ -172,6 +172,7 @@ export type GameEvent =
   | { e: "emote"; id: number; anim: string; text?: string } // gesto (/saludar...); text: "saluda" para el chat
   | { e: "announce"; text: string } // aviso de un administrador para todos
   | { e: "breath"; id: number; ry: number } // el dragón escupe fuego hacia ry
+  | { e: "fell"; trees: number[]; x: number; z: number; how: 1 | 2 } // árboles de TREES que caen (1 derribados, 2 quemados) desde el golpe en (x, z)
   | { e: "dodge"; id: number; dx: number; dz: number } // alguien esquiva (rodada) en esa dirección
   | { e: "evade"; id: number; from: number } // un golpe de `from` no alcanza a `id` porque estaba esquivando
   // ataque fuerte anunciado de una criatura: zona en el suelo (ver TeleZone en combat.ts) que golpea al cabo de ms
@@ -201,7 +202,7 @@ export type ServerMsg =
   // Solo lo cercano a quien lo recibe (ver VIEW_RADIUS). Cada entidad va entera (EntityState) la primera vez que el
   // receptor la ve o cuando cambia algún campo fijo; el resto de ticks solo con lo que se mueve (EntityWire sin campos
   // fijos): el cliente los completa con mergeEntity. online: jugadores conectados en todo el mundo.
-  | { t: "snapshot"; tick: number; entities: EntityWire[]; events: GameEvent[]; down?: number[]; rich?: number[]; online?: number } // down: puntos agotados · rich: pares [id, riqueza 1..3] aplanados
+  | { t: "snapshot"; tick: number; entities: EntityWire[]; events: GameEvent[]; down?: number[]; rich?: number[]; felled?: number[]; online?: number } // felled: pares [árbol, cómo 1|2] aplanados de los derribados · down: puntos agotados · rich: pares [id, riqueza 1..3] aplanados
   | ({ t: "inv" } & InvState) // estado privado: solo se envía a su dueño
   // casa de subastas
   | { t: "mkState"; coins: number; orders: MarketOrder[]; npcBuy: Record<string, number> } // tus órdenes y precios del subastador

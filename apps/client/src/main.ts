@@ -1,3 +1,4 @@
+import { createFormPicker } from "./ui/formPicker";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { ClientMsg, EntityState, GameEvent, InvState, ServerMsg, Slot } from "@mmorpg/shared";
@@ -18,7 +19,7 @@ import { createTopbar } from "./ui/topbar";
 import { createAdminPanel } from "./ui/admin";
 import { createWorldBanner } from "./ui/worldEvents";
 import { rayBlockDist } from "@mmorpg/shared";
-import { INTERIOR_ROOMS, CITY_NAME, FLY, GODDESS_STATUE, PRAY_RANGE, ITEMS, mobOf, NPCS, PLAYER, QUESTS, TALK_RANGE, classOf, inSafeZone, isBlessed, jobOf, lookColor, MOUNTS, SWIM, inWater, mountOf, npcOf, passiveOf, questOf, questStep, npcsWithOffers, offersOf, turnInOf, type QuestStep, resolveCollisions, skillsOf, styleOf } from "@mmorpg/shared";
+import { INTERIOR_ROOMS, CITY_NAME, FLY, GODDESS_STATUE, PRAY_RANGE, ITEMS, mobOf, NPCS, PLAYER, QUESTS, TALK_RANGE, classOf, inSafeZone, isBlessed, jobOf, lookColor, MOUNTS, SWIM, inWater, mountOf, npcOf, passiveOf, questOf, questStep, npcsWithOffers, offersOf, turnInOf, type QuestStep, type LookSel, resolveCollisions, skillsOf, styleOf } from "@mmorpg/shared";
 import { createMobModel, type MobModel } from "./models/mobs";
 import { Character, playerLook, preloadCharacters } from "./models/character";
 import { Broom } from "./models/broom";
@@ -31,6 +32,7 @@ import { buildDeepforge } from "./world/deepforge";
 import { createPortals } from "./world/portals";
 import { createCastleRooms } from "./world/castleRooms";
 import { createGrass } from "./world/grass";
+import { createEnvFx } from "./world/envFx";
 import { createIsles } from "./world/isles";
 import { createBoat, type BoatModel } from "./models/boats";
 import { createShop } from "./ui/shop";
@@ -112,9 +114,12 @@ const isleSound = createIsleSound(); // oleaje, gaviotas, loros, ranas... (solo 
 const shipEl = document.createElement("div"); shipEl.id = "shipinfo"; shipEl.hidden = true; document.body.append(shipEl);
 let shipInfoAt = 0;
 const mmss = (s: number) => { s = Math.max(0, Math.ceil(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
-/** Segundos hasta que el barco `li` atraque en su parada `k` (busca hacia delante en pasos de 1 s). */
+/** Segundos hasta que el barco `li` atraque en su parada `k` (a saltos de 10 s y luego el minuto exacto: barato). */
 function shipArrives(li: number, k: number, ms: number) {
-  for (let s = 0; s < 1200; s++) { const p = shipPoses(ms + s * 1000)[li]!; if (p.docked === k) return s; }
+  for (let s = 0; s < 1200; s += 10) if (shipPoses(ms + s * 1000)[li]!.docked === k) {
+    for (let f = Math.max(0, s - 10); f <= s; f++) if (shipPoses(ms + f * 1000)[li]!.docked === k) return f;
+    return s;
+  }
   return Infinity;
 }
 function shipInfo(now: number, me: View) {
@@ -325,7 +330,11 @@ function upsert(e: EntityState, tick: number, arrive: number) {
     if (e.id === myId) { pred.x = e.x; pred.z = e.z; pred.y = e.y ?? 0; pred.ready = true; flying = !!e.fly; hist.length = 0; corr.x = corr.z = 0; }
   }
   if (e.stun && !v.state.stun) floatText(e.id, "Aturdido", "note stun");
+  // cambio de clase o forma: la nueva llega en el snapshot. Tu Ñ (formSentAt) se anuncia por todo lo alto;
+  // el de otro (gremio, bendición), con un destello suave (la bendición en sí ya tiene su propio efecto).
+  const wasLook = v.state.look;
   v.state = e; v.tx = e.x; v.tz = e.z;
+  if (e.look && wasLook && (e.look[0] !== wasLook[0] || e.look[1] !== wasLook[1]) && arrive - (lastBlessAt.get(e.id) ?? -1e9) > 4000) onLookChange(e.id, e.look);
   if (!e.dead) { v.deadFor = 0; v.group.visible = true; }
   v.wolf?.setDead(e.dead);
   if (v.player) {
@@ -407,8 +416,8 @@ let hurtLevel = 0, shake = 0;
 // ---- Sensación de golpe: sonido, partículas, retroceso visual, parón de impacto y de dónde vino el golpe ----
 const combatSound = createCombatSound(camera);
 const hitDir = createHitDir();
-const IMPACT: Record<string, ImpactKind> = { wolf: "beast", boar: "beast", spider: "ichor", bandit: "beast", skeleton: "bone", troll: "stone" };
-const DIE_SFX: Record<string, CombatSfx> = { wolf: "dieBeast", boar: "dieBeast", spider: "dieSpider", bandit: "dieHuman", skeleton: "dieBone", troll: "dieHeavy" };
+const IMPACT: Record<string, ImpactKind> = { wolf: "beast", boar: "beast", spider: "ichor", bandit: "beast", skeleton: "bone", troll: "stone", skeleton_minion: "bone", skeleton_rogue: "bone", skeleton_mage: "bone" };
+const DIE_SFX: Record<string, CombatSfx> = { wolf: "dieBeast", boar: "dieBeast", spider: "dieSpider", bandit: "dieHuman", skeleton: "dieBone", troll: "dieHeavy", skeleton_minion: "dieBone", skeleton_rogue: "dieBone", skeleton_mage: "dieBone" };
 /** Sonido del arma de quien golpea. */
 function weaponSfx(a: View | undefined): CombatSfx {
   if (!a) return "slash";
@@ -426,7 +435,7 @@ function hitFeel(ev: { from: number; to: number; dmg: number; sk?: true; crit?: 
   const ax = a ? a.group.position.x : b.group.position.x - Math.sin(b.rot.rotation.y), az = a ? a.group.position.z : b.group.position.z - Math.cos(b.rot.rotation.y);
   const dx = b.group.position.x - ax, dz = b.group.position.z - az, dist = Math.hypot(dx, dz);
   const ranged = !!a?.state.look && !!classOf(a.state.look[0])?.range && dist > 3.5;
-  const spit = a?.state.mob === "spider" && !ev.sk && dist > 2.5; // el impacto espera a que llegue el escupitajo
+  const spit = (a?.state.mob === "spider" || a?.state.mob === "skeleton_mage") && !ev.sk && dist > 2.5; // el impacto espera a que llegue el escupitajo (o la llama fatua)
   const magic = ev.el ? ELEMENTS[ev.el].color : a?.state.look?.[0] === "mage" ? lookColor(a.state.look) : undefined; // color del elemento de la habilidad
   // de dónde vino: arco en el borde de la pantalla (atacante respecto a la cámara, en sentido horario desde delante)
   if (ev.to === myId && a) {
@@ -467,6 +476,8 @@ const interactEl = document.createElement("div"); interactEl.id = "interact"; do
 
 // ---- Red y entrada al mundo ----
 let joined = false;
+const formPicker = createFormPicker(form => { formSentAt = performance.now(); send({ t: "adminForm", form }); });
+let formSentAt = 0; // cuándo pulsaste Ñ (para reconocer tu cambio de forma al verlo en el snapshot)
 let savedName = ""; // personaje con el que se juega (para cambiar de clase en el gremio)
 // sesión recordada: token que da el servidor al iniciar sesión con "Recordarme"
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string | null) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* */ } } };
@@ -643,6 +654,8 @@ ws.onmessage = ev => {
   }
   for (const [id, v] of views) if (!alive.has(id)) { scene.remove(v.group); v.bubble?.dispose(); gatherFx.forget(id); if (v.steed instanceof Steed || v.steed instanceof Dragon) v.steed.dispose(); v.saddle?.dispose(); v.dragon?.dispose(); swimFx.forget(id); views.delete(id); }
   gatherNodes.setDown(msg.down); gatherNodes.setRich(msg.rich);
+  for (const ev of msg.events) if (ev.e === "fell") envFx.fell(ev.trees, ev.x, ev.z, ev.how); // árboles que caen (antes de sincronizar: así se ven caer)
+  envFx.setFelled(msg.felled);
   combatEvents(msg.events); // esquivas, ataques anunciados y cambio de objetivo (ver «Combate» más abajo); el resto, aquí
   for (const ev of msg.events) {
     if (ev.e === "hit") {
@@ -654,6 +667,12 @@ ws.onmessage = ev => {
           const from = new THREE.Vector3(a.tx, 1.4 + a.alt, a.tz), to = new THREE.Vector3(b.tx, b.wolf ? 0.9 : 1.2, b.tz);
           if (ac.id === "ranger") fx.arrow(from, to); else fx.bolt(from, to, lookColor(a.state.look));
           combatSound.play("whoosh", a.group.position.x, 1.4 + a.alt, a.group.position.z, ev.from === myId || ev.to === myId);
+        } else if (a.state.mob === "skeleton_mage") { // el hechicero lanza una llama fatua morada desde el báculo
+          const d = Math.hypot(b.group.position.x - a.group.position.x, b.group.position.z - a.group.position.z);
+          if (d > 2.5) {
+            fx.bolt(new THREE.Vector3(a.group.position.x, 1.6, a.group.position.z), new THREE.Vector3(b.group.position.x, chestY(b), b.group.position.z), 0xb58cff);
+            combatSound.play("whoosh", a.group.position.x, 1.6, a.group.position.z, ev.from === myId || ev.to === myId);
+          }
         } else if (a.state.mob === "spider") { // la araña escupe a distancia: bolita verdosa en arco
           const d = Math.hypot(b.group.position.x - a.group.position.x, b.group.position.z - a.group.position.z);
           if (d > 2.5) {
@@ -741,7 +760,7 @@ ws.onmessage = ev => {
     else if (ev.e === "emote") {
       const v = views.get(ev.id);
       // las posturas las anima setPose; los gestos sueltos, solo de pie (tumbado no se saluda dando un brinco)
-      if (v?.player && !/^(Sit_|Lie_)/.test(ev.anim) && !v.state.pose) v.player.cast(ev.anim);
+      if (v?.player && !/^(Sit_|Lie_)/.test(ev.anim) && !v.state.pose) v.player.gesture(ev.anim);
       if (v && ev.text) say(`${v.state.name} ${ev.text}.`, "#cdbfe8");
     }
     else if (ev.e === "bite") gatherFx.bite(ev.id, ev.id === myId);
@@ -1054,7 +1073,7 @@ addEventListener("keydown", ev => {
   if (ev.code === "KeyR" && !ev.repeat) pressR();
   if (ev.code === "KeyE" && !ev.repeat) interact();
   if (ev.code === "KeyF" && !ev.repeat) pray();
-  if (ev.key.toLowerCase() === "ñ" && !ev.repeat && joined && account?.admin) send({ t: "adminForm" }); // administrador: siguiente clase o forma
+  if (ev.key.toLowerCase() === "ñ" && !ev.repeat && joined && account?.admin) { keys.clear(); formPicker.show(views.get(myId)?.state.look); return; } // administrador: selector de clase o forma
   if (!ev.repeat && /^(Digit|Numpad)[1234]$/.test(ev.code)) castSkill(Number(ev.code.slice(-1)) - 1);
   if (ev.code.startsWith("Arrow")) ev.preventDefault();
   keys.add(ev.code);
@@ -1243,6 +1262,7 @@ function pray() {
 // ---- Habilidades (1-2-3) ----
 // El cliente solo comprueba lo evidente para dar un aviso claro; el servidor decide si se lanza y aplica el enfriamiento.
 const fx = createFx(scene);
+const envFx = createEnvFx(scene, lobby.trees, grass, fx); // el entorno responde a las habilidades (quemaduras, escarcha, cráteres, árboles, muros)
 const spellFx = createSpellFx(scene, camera); // efectos de las habilidades por elemento (world/spellFx.ts)
 // Definitivas épicas: conjuro con recitado, cámara de cine, el golpe de cada una y el clima que dejan (world/epic.ts)
 const screenFlash = createFlash();
@@ -1371,6 +1391,7 @@ const AURA = { guard: 0x6fb4ff, rage: 0xff7a4a, aegis: 0xffd98a, tension: 0xf4f0
 /** La diosa bendice a quien reza: rayo desde la estrella de la estatua, columna de luz, chispas y, si se transforma, alas de luz. */
 function onBless(id: number, transformed: boolean) {
   const v = views.get(id); if (!v) return;
+  lastBlessAt.set(id, performance.now());
   const pos = v.group.position.clone();
   fx.bless(pos, new THREE.Vector3(GODDESS_STATUE.x + 0.9, 7.4, GODDESS_STATUE.z + 0.4), transformed);
   setTimeout(() => views.get(id)?.player?.cast("Cheer"), 1500);
@@ -1378,6 +1399,34 @@ function onBless(id: number, transformed: boolean) {
     floatText(id, styleOf(v.state.look)?.title ?? "Bendecido", "note lvl");
     if (id === myId) { shake = Math.min(1, shake + 0.35); say("Tus habilidades han cambiado: mira la barra (1-2-3).", "#f0cf6a"); }
   } else floatText(id, "Bendición de la diosa", "note lvl");
+}
+const lastBlessAt = new Map<number, number>();
+/** Cambio de clase o forma que llega por el snapshot: quién era y quién es ahora no coinciden. */
+function onLookChange(id: number, look: LookSel) {
+  // 15 s de margen: la forma nueva llega con el siguiente snapshot completo (inmediato, pero si el cliente
+  // va justo de fotogramas puede cruzarse con alguna sacudida; confundirlo con otro cambio no daña nada)
+  if (id === myId && performance.now() - formSentAt < 15000) return onAdminForm(look);
+  const v = views.get(id); if (!v || v.state.dead) return;
+  const p = v.group.position, color = lookColor(look);
+  fx.beam(new THREE.Vector3(p.x, 6, p.z), new THREE.Vector3(p.x, 0.2, p.z), color, 0.12, 0.5);
+  fx.ring(p.x, p.z, 1.8, color, 0.6);
+  fx.ring(p.x, p.z, 1.1, 0xfff6da, 0.5, 0.2, 0.15);
+}
+// Ñ del administrador: la forma nueva llega en el snapshot y se anuncia por todo lo alto: columna de luz del
+// color de la clase, ondas, chispas (alas si es una forma bendecida), destello de pantalla y su nombre.
+const formEl = document.createElement("div"); formEl.id = "formbanner"; document.body.append(formEl);
+let formTimer = 0;
+function onAdminForm(look: LookSel) {
+  const me = views.get(myId); if (!me) return;
+  const cls = classOf(look[0])!, title = styleOf(look)?.title ?? cls.name, color = lookColor(look);
+  fx.transform(me.group.position.clone(), color, isBlessed(look));
+  screenFlash.flash(0.3);
+  shake = Math.min(1, shake + 0.28);
+  formEl.style.setProperty("--c", "#" + color.toString(16).padStart(6, "0"));
+  formEl.innerHTML = `<small>${cls.name}</small><strong>${title}</strong>`;
+  formEl.classList.remove("show"); void formEl.offsetWidth; formEl.classList.add("show");
+  clearTimeout(formTimer); formTimer = window.setTimeout(() => formEl.classList.remove("show"), 2700);
+  setTimeout(() => views.get(myId)?.player?.cast("Cheer"), 1200);
 }
 function castSkill(slot: number) {
   const me = views.get(myId), eq = equippedSkills(me?.state.look, invState?.skills ?? START_SKILLS())[slot];
@@ -1422,6 +1471,8 @@ function onCast(id: number, slot: number, k?: string, to?: number, chain?: numbe
   if (!mine) v.player?.cast(sk.anim);
   const x = v.tx, z = v.tz, t = to !== undefined ? views.get(to) : undefined;
   const ek = epicKey(sk);
+  if (sk.kind === "aoe") envFx.area(sk, x, z); // quemaduras, escarcha, cráteres, flechas clavadas, hierba y muros
+  else if (t && sk.kind === "strike") envFx.strike(sk, t.tx, t.tz, Math.min(0.35, 0.08 + Math.hypot(t.tx - x, t.tz - z) * 0.018));
   if (ek && ek !== "tornado") { // definitiva épica: su propia escena (world/epic.ts) en vez del efecto de siempre
     epic.release(id, sk, id === myId ? new THREE.Vector3(pred.x, 0, pred.z) : v.group.position.clone());
     if (id === myId) skillBar.start(slot, sk.cd * (passiveOf(v.state.look)?.cdMult ?? 1), performance.now());
@@ -1697,6 +1748,9 @@ function control(dt: number, me: View, now: number) {
 }
 
 // ---- Bucle ----
+// Compila todos los sombreadores de la escena en segundo plano (mientras se está en la pantalla de
+// conexión): sin esto, el primer mob, portal o anochecer que veas compila su programa y da un tirón.
+void renderer.compileAsync(scene, camera);
 const clock = new THREE.Clock();
 let mySpeed = 0;
 // ?debug en la URL: lectura (solo lectura) de la predicción propia para pruebas automáticas
@@ -1709,6 +1763,8 @@ if (new URLSearchParams(location.search).has("debug")) {
   (window as unknown as { __me: unknown }).__me = () => views.get(myId);
   (window as unknown as { __scene: unknown }).__scene = scene;
   (window as unknown as { __cam: unknown }).__cam = (rel: number, pitch: number, dist: number) => { cam.yaw = (views.get(myId)?.heading ?? 0) + rel; cam.pitch = pitch; cam.dist = dist; };
+  /** Prueba visual del cambio de forma del administrador (Ñ): fuerza su anuncio sin esperarlo del snapshot. */
+  (window as unknown as { __form: unknown }).__form = (look: LookSel) => onAdminForm(look);
 }
 const camTarget = new THREE.Vector3(0, 3, 0);
 function frame() {
@@ -1927,7 +1983,7 @@ function frame() {
   dragonSound.listener(camera.position.x, camera.position.y, camera.position.z, yaw);
 
   combatFrame(dt, t, now);
-  fx.update(dt); spellFx.update(dt, collectStatus()); swimFx.update(dt); skillBar.update(now); updateBlessedAuras(dt, t); updateDestMark(dt, t);
+  fx.update(dt); envFx.update(dt, camera.position); spellFx.update(dt, collectStatus()); swimFx.update(dt); skillBar.update(now); updateBlessedAuras(dt, t); updateDestMark(dt, t);
   // ---- Misiones: marcas sobre los NPC, seguimiento y guiado ----
   // "!" dorado: ofrece una secundaria que puedes hacer · "?" dorado: entregar o hablar · "?" gris: en curso
   const npcMarks: Record<string, NpcMark> = {};

@@ -533,7 +533,9 @@ export const { trees: TREES, rocks: ROCKS } = buildProps();
 // ---- Colisiones (el servidor es la autoridad) ----
 // `h`: altura del obstáculo. Quien vuela por encima de `h` no choca con él (sin `h` = infinito).
 // `y0`: altura a partir de la cual existe (tejados): quien va por debajo pasa.
-export type Collider = ({ x: number; z: number; r: number } | { x: number; z: number; hw: number; hd: number }) & { h?: number; y0?: number };
+export type Collider = ({ x: number; z: number; r: number } | { x: number; z: number; hw: number; hd: number }) & { h?: number; y0?: number; off?: boolean };
+/** Colisión de cada árbol de TREES (mismo índice). `off`: derribado o quemado (ver env.ts): no choca hasta que vuelve a crecer. */
+export const TREE_COLLIDERS: Collider[] = [];
 
 export const COLLIDERS: Collider[] = (() => {
   const c: Collider[] = [];
@@ -775,7 +777,7 @@ export const COLLIDERS: Collider[] = (() => {
   for (let k = 0; k < MENHIRS.n; k++) { const a = (k / MENHIRS.n) * Math.PI * 2; add(4, { x: MENHIRS.x + Math.cos(a) * MENHIRS.r, z: MENHIRS.z + Math.sin(a) * MENHIRS.r, r: 0.75 }); }
   add(WATCHTOWER.h + 3, { x: WATCHTOWER.x, z: WATCHTOWER.z, r: WATCHTOWER.r });
   for (const c2 of CYPRESSES) add(8 * c2.s, { x: c2.x, z: c2.z, r: 0.45 });
-  for (const t2 of TREES) add(5.2 * t2.s, { x: t2.x, z: t2.z, r: 0.4 * t2.s });
+  for (const t2 of TREES) { add(5.2 * t2.s, { x: t2.x, z: t2.z, r: 0.4 * t2.s }); TREE_COLLIDERS.push(c[c.length - 1]!); }
   for (const p of ROCKS) if (p.s > 0.8) add(1.4 * p.s, { x: p.x, z: p.z, r: 0.55 * p.s });
   return c;
 })();
@@ -806,7 +808,7 @@ export function rayBlockDist(ox: number, oy: number, oz: number, dx: number, dy:
     if (!list) continue;
     for (const c of list) {
       // solo lo grande y alto: farolas, árboles, bancos, barriles o carros no deben acercar la cámara de golpe
-      if ((c.h ?? 8) < 2.4 || ("r" in c ? c.r < 0.9 : Math.min(c.hw, c.hd) < 0.3 || Math.max(c.hw, c.hd) < 0.9)) continue;
+      if (c.off || (c.h ?? 8) < 2.4 || ("r" in c ? c.r < 0.9 : Math.min(c.hw, c.hd) < 0.3 || Math.max(c.hw, c.hd) < 0.9)) continue;
       if (y > (c.h ?? 8) + pad || y < (c.y0 ?? -1) - pad) continue;
       if ("r" in c ? Math.hypot(x - c.x, z - c.z) < c.r + pad : Math.abs(x - c.x) < c.hw + pad && Math.abs(z - c.z) < c.hd + pad) return Math.max(0, k - STEP);
     }
@@ -821,6 +823,7 @@ export function resolveCollisions(x: number, z: number, rad: number, y = 0): [nu
     const list = GRID.get(cellKey(ix, iz));
     if (!list) continue;
     for (const c of list) {
+      if (c.off) continue; // árbol derribado
       if (c.h !== undefined && y >= c.h) continue; // pasa por encima
       if (c.y0 !== undefined && y < c.y0) continue; // pasa por debajo
       if ("r" in c) {

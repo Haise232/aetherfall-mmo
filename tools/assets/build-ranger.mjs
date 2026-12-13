@@ -1,6 +1,7 @@
 // Uso (gltf-transform no es dependencia del proyecto: instálalo aparte):
 //   npm i --prefix /tmp/gt @gltf-transform/core@4 @gltf-transform/functions@4
-//   NODE_PATH=/tmp/gt/node_modules node tools/assets/build-ranger.mjs <carpeta con los zips de KayKit descomprimidos> apps/client/public/models/Ranger.glb
+//   cp tools/assets/build-ranger.mjs /tmp/gt/   (los módulos ESM se buscan junto al script, no con NODE_PATH)
+//   node /tmp/gt/build-ranger.mjs <carpeta con los zips de KayKit descomprimidos> apps/client/public/models/Ranger.glb
 // Monta Ranger.glb: modelo KayKit Adventurers 2.0 + clips de Character Animations 1.1 (Rig_Medium) con los nombres del juego + arco.
 import { NodeIO } from "@gltf-transform/core";
 import { mergeDocuments, prune, dedup, unpartition } from "@gltf-transform/functions";

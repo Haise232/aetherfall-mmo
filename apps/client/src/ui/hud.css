@@ -15,7 +15,7 @@ canvas { display: block; }
 kbd { font: 700 12px/1 var(--text); padding: 2px 6px 3px; background: var(--cal); color: var(--pizarra); border-radius: 2px; }
 
 /* En la pantalla de entrada y en la de creación solo se ve el estandarte. */
-body:has(#login.open, #create.open) :is(#info, #minimap, #me, #chat, #panel, #target, #quest, #journal, #prompt, #toast, #gatherbar, #district, #shipinfo, #skillwin, #topbar, #worldev, #announce) { display: none; }
+body:has(#login.open, #create.open) :is(#info, #minimap, #me, #chat, #panel, #target, #quest, #journal, #prompt, #toast, #gatherbar, #district, #formbanner, #shipinfo, #skillwin, #topbar, #worldev, #announce) { display: none; }
 
 /* ---- Estado de conexión ---- */
 #info { position: fixed; top: 12px; left: 12px; padding: 4px 12px 5px; font-weight: 500; background: var(--pizarra); box-shadow: var(--drop); }
@@ -451,6 +451,17 @@ body:has(#login.open, #create.open) :is(#info, #minimap, #me, #chat, #panel, #ta
 @keyframes district { 0% { opacity: 0; transform: translate(-50%, -10px); } 10%, 82% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { #district { animation: none; } }
 
+/* ---- Ñ del administrador: rótulo de la forma nueva ---- */
+#formbanner { position: fixed; top: 22%; left: 50%; z-index: 26; pointer-events: none; text-align: center; opacity: 0;
+  transform: translate(-50%, 10px); }
+#formbanner small { display: block; font: 500 15px var(--display); letter-spacing: .14em; text-transform: uppercase; color: var(--cal); opacity: .85;
+  text-shadow: 0 1px 0 #000, 0 0 14px rgba(0, 0, 0, .8); }
+#formbanner strong { display: block; font: 700 44px/1.05 var(--display); color: var(--c, var(--oro));
+  text-shadow: 0 2px 0 #000, 0 0 18px rgba(0, 0, 0, .85), 0 0 30px var(--c, var(--oro)); }
+#formbanner.show { animation: formpop 2.7s both; }
+@keyframes formpop { 0% { opacity: 0; transform: translate(-50%, 14px) scale(.92); } 10%, 72% { opacity: 1; transform: translate(-50%, 0) scale(1); } 100% { opacity: 0; transform: translate(-50%, -8px) scale(1.03); } }
+@media (prefers-reduced-motion: reduce) { #formbanner.show { animation: none; opacity: 1; transform: translate(-50%, 0); } }
+
 /* ---- Rarezas: textos flotantes al recolectar ---- */
 .dmg.r2 { color: #6fa8f0; font: 600 28px var(--display); } .dmg.r3 { color: #b98ae8; font: 600 32px var(--display); } .dmg.r4 { color: #f5c84a; font: 600 38px var(--display); text-shadow: 0 0 10px rgba(245, 200, 74, .7), 0 2px 0 #000; }
 
@@ -641,3 +652,23 @@ body:has(#login.open, #create.open) :is(#info, #minimap, #me, #chat, #panel, #ta
 #shipinfo strong { display: block; font: 600 22px/1.1 var(--display); }
 #shipinfo span { display: block; font-size: 14px; color: var(--cal-d); }
 #shipinfo b { color: var(--cal); font-weight: 700; }
+
+/* Selector de forma del administrador (Ñ): un estandarte por forma, con el color de su clase arriba */
+#formpicker { position: fixed; inset: 0; z-index: 47; display: flex; align-items: center; justify-content: center; padding: 12px; box-sizing: border-box; background: rgba(13, 18, 28, .5); }
+#formpicker[hidden] { display: none; }
+#formpicker .fp-win { width: min(980px, 100%); max-height: 100%; overflow: auto; background: var(--pizarra); border-top: 6px solid var(--oro); filter: drop-shadow(7px 7px 0 rgba(13, 18, 28, .5)); animation: unfurl .4s cubic-bezier(.3, 1.2, .5, 1) both; }
+#formpicker header { display: flex; align-items: center; padding: 12px 16px 6px 22px; }
+#formpicker header > div { flex: 1; }
+#formpicker small { font: 500 14px var(--text); color: var(--cal-d); }
+#formpicker h2 { margin: 0; font: 700 34px/1.1 var(--display); color: var(--cal); }
+#formpicker .fp-x { background: none; border: 0; color: var(--cal); font-size: 30px; cursor: pointer; }
+#formpicker .fp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; padding: 10px 22px 6px; }
+#formpicker .fp-card { position: relative; display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 14px 12px 16px; min-height: 128px; cursor: pointer;
+  background: var(--pizarra-d); color: var(--cal); border: 0; border-top: 6px solid var(--c); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 10px), 0 100%); font: 15px/1.25 var(--text); }
+#formpicker .fp-card:hover, #formpicker .fp-card:focus-visible { background: color-mix(in srgb, var(--c) 30%, var(--pizarra-d)); outline: none; }
+#formpicker .fp-card.on { background: var(--c); color: var(--pizarra-d); }
+#formpicker .fp-card strong { font: 700 24px/1.05 var(--display); }
+#formpicker .fp-card kbd { position: absolute; top: 8px; right: 10px; font: 700 13px var(--text); opacity: .7; }
+#formpicker .fp-pas { font-weight: 700; font-size: 14px; }
+#formpicker .fp-sk { font-size: 13px; opacity: .8; }
+#formpicker .fp-hint { margin: 0; padding: 8px 22px 16px; font: 14px var(--text); color: var(--cal-d); }

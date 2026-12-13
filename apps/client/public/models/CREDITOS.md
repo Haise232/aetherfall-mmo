@@ -12,6 +12,10 @@ Licencia completa: `KAYKIT-LICENSE.txt`.
   arco, general y descanso), renombrados a los nombres que usa el juego (p. ej. `Melee_1H_Attack_Chop` → `1H_Melee_Attack_Chop`).
 Lo monta `tools/assets/build-ranger.mjs`.
 
+`anim/RigMedium.glb` son solo las animaciones (sin mallas) de **KayKit: Character Animations 1.1** (CC0 1.0): las 130
+del esqueleto Rig_Medium (andares A/B/C, saludar, vítores, reposos, guardias, lanzar hechizos, `Skeletons_*`...). Todos
+los personajes, los vecinos y los esqueletos enemigos las comparten. Lo monta `tools/assets/build-anims.mjs`.
+
 # Dragón
 
 `Dragon.glb` es **Dragon Rigged** de **na3ee1**, con licencia **CC-BY 3.0** (hay que citar al autor), obtenido en Poly Pizza:

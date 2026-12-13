@@ -130,9 +130,9 @@ export const REST_REGEN = 0.03, REST_AFTER_HIT = 6;
 // ---- Gestos (chat con /) ----
 export type Pose = "chair" | "floor" | "lie";
 export const EMOTES: Record<string, { anim: string; text: string; pose?: Pose }> = {
-  "/saludar": { anim: "Interact", text: "saluda" },
+  "/saludar": { anim: "Waving", text: "saluda" }, // (Waving y Cheering: clips compartidos de Character Animations 1.1)
   "/aplaudir": { anim: "Cheer", text: "aplaude" },
-  "/vitorear": { anim: "Cheer", text: "lanza un vítor" },
+  "/vitorear": { anim: "Cheering", text: "lanza un vítor" },
   "/sentarse": { anim: "Sit_Floor_Down", text: "se sienta en el suelo", pose: "floor" },
   "/tumbarse": { anim: "Lie_Down", text: "se tumba a descansar", pose: "lie" },
 };

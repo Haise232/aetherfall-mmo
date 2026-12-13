@@ -77,7 +77,7 @@ export function buildLife(scene: THREE.Scene): Life {
     return { kind: "Knight", show: ["Knight_Cape"], tint };
   };
   const mk = (role: Role, x: number, z: number, heading: number, look: Look): Npc => {
-    const body = new Character(look, { shadow: false, scale: 0.94 + r() * 0.12 });
+    const body = new Character(look, { shadow: false, scale: 0.94 + r() * 0.12, gait: (["A", "B", "C"] as const)[Math.floor(Math.random() * 3)] }); // cada vecino con su forma de andar
     body.group.visible = false; scene.add(body.group);
     const n: Npc = { role, x, z, heading, speed: 1.3 + r() * 0.7, at: 0, path: [], lane: (r() - 0.5) * 6.4, wait: r() * 4, body, wasNear: false };
     npcs.push(n); return n;

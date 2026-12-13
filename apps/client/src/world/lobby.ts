@@ -45,7 +45,10 @@ export interface Lobby {
   onSplash(s: LakeSplash): void;
   /** `lightDir`: dirección hacia el sol (o la luna) que da las sombras. */
   update(dt: number, t: number, focus: THREE.Vector3, lightDir?: THREE.Vector3): void;
+  /** Árboles de TREES ya dibujados (mismo índice): malla instanciada, instancia y matriz de pie; y su geometría (0 pino, 1 frondoso). */
+  trees: TreeHandles;
 }
+export interface TreeHandles { inst: { im: THREE.InstancedMesh; i: number; m: THREE.Matrix4; kind: 0 | 1; color: number }[]; geo: [THREE.BufferGeometry, THREE.BufferGeometry]; leaf: THREE.Material }
 
 export function buildLobby(scene: THREE.Scene): Lobby {
   const r = rng(7);
@@ -334,19 +337,20 @@ export function buildLobby(scene: THREE.Scene): Lobby {
     colored(new THREE.IcosahedronGeometry(0.95, 1), 0x5aa24a, 0.7, 2.2, 0.3), colored(new THREE.IcosahedronGeometry(0.85, 1), 0x469038, -0.6, 3.2, -0.2),
   ])!;
   const leaf = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 });
-  const chunked = (geo: THREE.BufferGeometry, mat: THREE.Material, items: { x: number; y?: number; z: number; s: number; sy?: number; ry: number; color: number }[], cell = 70) => {
+  const treeInst: TreeHandles["inst"] = [];
+  const chunked = (geo: THREE.BufferGeometry, mat: THREE.Material, items: { x: number; y?: number; z: number; s: number; sy?: number; ry: number; color: number; ti?: number; kind?: 0 | 1 }[], cell = 70) => {
     const bins = new Map<string, typeof items>();
     for (const it of items) { const k = Math.floor(it.x / cell) + "," + Math.floor(it.z / cell); const a = bins.get(k); if (a) a.push(it); else bins.set(k, [it]); }
     const col = new THREE.Color();
     for (const list of bins.values()) {
       const im = new THREE.InstancedMesh(geo, mat, list.length);
-      list.forEach((it, i) => { dummy.position.set(it.x, it.y ?? 0, it.z); dummy.rotation.set(0, it.ry, 0); dummy.scale.set(it.s, it.sy ?? it.s, it.s); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); im.setColorAt(i, col.setHex(it.color)); });
+      list.forEach((it, i) => { dummy.position.set(it.x, it.y ?? 0, it.z); dummy.rotation.set(0, it.ry, 0); dummy.scale.set(it.s, it.sy ?? it.s, it.s); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); im.setColorAt(i, col.setHex(it.color)); if (it.ti !== undefined) treeInst[it.ti] = { im, i, m: dummy.matrix.clone(), kind: it.kind ?? 0, color: it.color }; });
       dummy.scale.set(1, 1, 1);
       im.castShadow = true; im.receiveShadow = true; im.computeBoundingSphere(); root.add(im);
     }
   };
   const tint = () => new THREE.Color().setHSL(0.27 + (r() - 0.5) * 0.05, 0.1, 0.78 + r() * 0.3).getHex();
-  for (const [geo, kind] of [[pine, 0], [round, 1]] as const) chunked(geo, leaf, TREES.filter(t => t.kind === kind).map(t => ({ x: t.x, z: t.z, s: t.s, ry: r() * 6.28, color: tint() })));
+  for (const [geo, kind] of [[pine, 0], [round, 1]] as const) chunked(geo, leaf, TREES.map((t, ti) => ({ t, ti })).filter(o => o.t.kind === kind).map(({ t, ti }) => ({ x: t.x, z: t.z, s: t.s, ry: r() * 6.28, color: tint(), ti, kind })));
   frontier(chunked, pine, round, leaf, tint, root);
   chunked(new THREE.IcosahedronGeometry(0.8, 0), std(0xffffff), ROCKS.map(p => ({ x: p.x, y: 0.15, z: p.z, s: p.s, sy: p.s * 0.65, ry: r() * 6.28, color: new THREE.Color().setHSL(0.6, 0.04, 0.45 + r() * 0.25).getHex() })));
 
@@ -510,7 +514,7 @@ export function buildLobby(scene: THREE.Scene): Lobby {
   };
   const TEXEL = (SH * 2) / sun.shadow.mapSize.x;
   return {
-    ground, lights, lake, onSplash(s) { splashSink = s; },
+    ground, lights, lake, onSplash(s) { splashSink = s; }, trees: { inst: treeInst, geo: [pine, round], leaf },
     update(dt, t, focus, lightDir) {
       goddess.update(t);
       if (lightDir && lightDir.distanceToSquared(lDir) > 1e-6) { // el sol se mueve: rehace los ejes del plano de la luz

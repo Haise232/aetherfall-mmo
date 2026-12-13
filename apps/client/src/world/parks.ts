@@ -420,7 +420,7 @@ export function createParks(scene: THREE.Scene): { update(dt: number, t: number,
   function ensureFolk(f: Folk) {
     if (f.ch) return;
     const base = playerLook(f.look), look = { ...base, show: base.show.filter(n => !HIDE.test(n)) };
-    const ch = new Character(look, { shadow: true });
+    const ch = new Character(look, { shadow: true, gait: (["A", "B", "C"] as const)[Math.floor(Math.random() * 3)] });
     ch.group.position.set(f.x, 0.04, f.z); ch.group.rotation.y = f.ry; scene.add(ch.group);
     ch.setPose(f.kind === "sit" ? "chair" : f.kind === "floor" ? "floor" : f.kind === "lie" ? "lie" : null);
     const bubble = createBubble({ scale: 0.8 }); bubble.sprite.position.set(f.x, f.head, f.z); scene.add(bubble.sprite);

@@ -293,7 +293,14 @@ export function createMinimap() {
   const gb = bmCanvas.getContext("2d")!;
   const ZOOMS = [1.1, 1.7, 2.6]; let zi = 1;
   mmCanvas.addEventListener("click", () => { zi = (zi + 1) % ZOOMS.length; });
-  let bigOpen = false, lastSafe: boolean | null = null, lastCoord = "";
+  let bigOpen = false, lastSafe: boolean | null = null, lastCoord = "", seenMe = false;
+  // Precalentar los fondos mientras se está en la pantalla de conexión: el primer fotograma dentro
+  // del juego no paga la pintura del mapa. Aldamar y Forjahonda, solo si aún no has entrado (si no,
+  // se pintarán la primera vez que viajes allí, dentro del fundido del portal).
+  setTimeout(() => offOf(REGIONS.valdoria), 60);
+  const warmRest = () => { if (seenMe) return; offOf(REGIONS.deep); offOf(REGIONS.isles); };
+  setTimeout(warmRest, 2600);
+  setTimeout(() => { if (!seenMe) warmRest(); }, 12000);
 
   function sizeBig() { // mismo aspecto que el mundo (más ancho que alto)
     const w = Math.max(320, Math.min(innerWidth - 60, (innerHeight - 150) * (rg.MW / rg.MD), 1300)), h = w * (rg.MD / rg.MW);
@@ -388,6 +395,7 @@ export function createMinimap() {
     setOffers(list: { x: number; z: number }[]) { offers = list; },
     update(me: MapView | undefined, views: Iterable<MapView>) {
       if (!me) return;
+      seenMe = true;
       const mx = me.group.position.x, mz = me.group.position.z;
       const safe = inSafeZone(mx, mz);
       const reg = REGIONS[regionAt(mx)];

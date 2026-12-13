@@ -77,8 +77,21 @@ Luego abre `http://localhost:8787`.
 
 ### Modo administrador (personaje al máximo)
 - Las cuentas con `role: "admin"` (y sin contraseña temporal) juegan con todo al máximo: `adminMax` en `zone.ts` al entrar, al cambiar de clase y al reiniciar habilidades (nivel `ADMIN_LEVEL`, todas las habilidades con `maxedSkills`, oficio `ADMIN_JOB_LEVEL`, todas las monturas y barcas, caña del Leviatán y herramientas, `ADMIN_COINS`; constantes en `shared/progression.ts`).
-- Ñ (cliente, solo si `account.admin`) manda `adminForm`: pasa a la siguiente de `ADMIN_FORMS` (cada clase y cada estilo con `title`: bendecidas y escuelas de mago) en cualquier sitio, conservando el tono.
+- Ñ (cliente, solo si `account.admin`) manda `adminForm`: pasa a la siguiente de `ADMIN_FORMS` (cada clase y cada estilo con `title`: bendecidas y escuelas de mago) en cualquier sitio, conservando el tono. La forma nueva llega en el snapshot y el cliente lo hace visible: `onAdminForm` (columna de luz del color de la clase con `fx.transform`, alas si es bendecida, destello de pantalla, sacudida y rótulo `#formbanner` con su nombre); el cambio de forma ajeno (gremio, bendiciones) se marca con un destello suave (`onLookChange`, sin duplicar la bendición).
 - Pruebas: `npx tsx tools/bots/admin-check.ts`.
+
+- Selector (`ui/formPicker.ts`): Ñ abre una cuadrícula con todas las `ADMIN_FORMS` (nombre, pasiva y habilidades; atajos 1-0 y Q-U, Esc o Ñ cierra) y manda `adminForm {form}` con la elegida (sin `form`, pasa a la siguiente).
+
+### Habilidades que cambian el entorno
+- Reglas en `shared/env.ts`: `envOfArea(sk)` / `envOfStrike(sk)` dicen qué marca deja cada habilidad (quemado, escarcha, cráter, rayo, mojado, luz, flechas) y si derriba o quema árboles (`fell`, `fellR`). `TREE_COLLIDERS` (mismo índice que `TREES`) y `Collider.off`: un árbol caído deja de chocar.
+- Servidor (`zone.ts`): `fellTrees` en las habilidades de área (nunca en zona segura); vuelven a crecer a los `TREE_REGROW_SEC`. Evento `fell {trees, x, z, how}` y en el snapshot `felled` (pares árbol, forma).
+- Cliente: `world/envFx.ts` (calcas en el suelo, cráteres con piedras, carámbanos, ascuas, flechas clavadas, golpes en muros cercanos con grietas, hollín o escarcha, árboles que caen o arden y tocón; todo con pools fijos) y `grass.setSpots` (hierba quemada, helada, aplastada o mojada). Árboles por instancia en `lobby.trees`.
+- Pruebas: `npx tsx tools/bots/env-check.ts`.
+
+### Animaciones compartidas (personajes vivos)
+- `public/models/anim/RigMedium.glb` (KayKit Character Animations 1.1, solo clips): `sharedClips()` de `models/character.ts` se los añade a todo `Character` (sin pisar los propios) y a los `RigMob` con `shared: true`.
+- `Character`: `opts.gait` (A/B/C: cada vecino anda distinto), guardia tras luchar (`fightT`, `stance()` según el arma), gesto suelto de reposo (`Idle_B`), `gesture()` para los gestos del chat. Los PNJ saludan con `Waving`.
+- Esqueletos nuevos (`skeleton_minion`, `skeleton_rogue`, `skeleton_mage` en `mobs.ts`, modelo en `models/mobs/skeletonKin.ts`): comparten el claro del guerrero; el hechicero lanza una llama fatua a distancia (`kite`).
 
 ### Progresión de habilidades y de clase
 - `shared/progression.ts`: casillas 1–3 con tres opciones cada una (`skillOptions`: la de la clase o forma bendecida y dos de `ALT_SKILLS`, que se desbloquean a nivel 3 y 8 con un punto) y la definitiva (4) de `ULTIMATES`, a nivel `ULT_LEVEL`. Estado `SkillState` (`ranks` por clave `s{casilla}o{opción}` / `u`, y `pick` de cada casilla); usa `equippedSkills` para lo que se lanza y `rankedSkill` para aplicar el rango.
@@ -202,7 +215,8 @@ Luego abre `http://localhost:8787`.
 - Cliente: `world/portals.ts` (portales con shader de remolino y el orrery; exporta `runeTexture`). Sin luces reales: cada sala usa una luz de interior del pool de `lobby.ts`.
 
 ### Césped
-- `world/grass.ts`: matas de hierba alrededor de la cámara (una malla instanciada, unas 28 000 matas en 46 m; todo en la GPU, viento en el sombreador). Un mapa por región (`valdoriaAt`, `islesAt`: densidad y sequedad; se calcula al entrar) dice dónde hay hierba: nada en la ciudad, caminos, lago, campos, guarida, granjas, molinos ni la Bocamina; rala y seca en las Cumbres. Los colores del sombreador van en espacio lineal (como los del suelo).
+- `world/grass.ts`: matas de hierba alrededor de la cámara (una malla instanciada, unas 28 000 matas en 46 m; todo en la GPU, viento con ráfagas largas en el sombreador). Cada hoja son dos tramos y punta (`aH`: altura en la hoja, el mecido se curva con su cuadrado; `aB`: tono propio por hoja) y el degradado va de pie oscuro a punta fresca, amarilleando con la sequedad (`vDry`). En las zonas lozanas asoman margaritas (segunda malla instanciada de `FLOWER_R` m: tallo, cinco pétalos y botón dorado; `aF` 0 tallo · 1 pétalo · 2 centro). Un mapa por región (`valdoriaAt`, `islesAt`: densidad y sequedad) dice dónde hay hierba: nada en la ciudad, caminos, lago, campos, guarida, granjas, molinos ni la Bocamina; rala y seca en las Cumbres. Los colores del sombreador van en espacio lineal (como los del suelo).
+- La máscara de una región son ~300k celdas y calculada de golpe congela el juego más de 1 s: `startMask`/`stepMask` la rellenan por filas en orden de bisección con un presupuesto por fotograma (7 ms la región donde estás, 3 ms las que se precalintan) y suben la textura cada pocas filas, así la hierba asoma en franjas sin parar ningún fotograma. Ambas máscaras se encolan al arrancar (Valdoria primero, Aldamar detrás) y `update` adelanta la de tu región.
 - `groundDetail(material)`: manchas de hierba seca y lozana y grano fino en coordenadas del mundo para el suelo de Valdoria.
 
 ### Aldamar y Puerto Escama (continente rodeado de mar)

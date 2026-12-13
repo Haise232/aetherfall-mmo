@@ -1,4 +1,4 @@
-# Rendimiento (medido 2026-11-16)
+# Rendimiento (medido 2026-11-16; costes de arranque revisados 2026-12-11)
 
 Herramientas: `npx tsx tools/bots/load.ts 50,100,200 20` (bots por WebSocket contra servidor propio en :8899, DB `:memory:`, `DEBUG_TICK=1`) y `npx tsx tools/bots/bench-step.ts` (Zone.step() en proceso). `apps/server/src/main.ts` acepta `PORT`, `DB_PATH`, `DEBUG_TICK=1`.
 Nota: máquina compartida con otros procesos y bots en el mismo equipo: cifras con ruido (picos por GC/planificador).
@@ -39,6 +39,11 @@ El tick medio supera 50 ms hacia 400 bots; el p95/máx lo supera ya desde ~100-2
 2. Pase de sombras: ~80-125 k triángulos y ~200-390 draw calls EXTRA cada frame, y son casi tan caros como el principal. El frustum de sombra es ±36 m, pero las mallas fusionadas gigantes (lobby.ts ~l.94) y los InstancedMesh completos (árboles ~2400) siempre pasan el culling -> se renderizan enteros en el mapa de sombras.
 3. ~400-500 draw calls totales en principal: aceptable en GPU, alto en móvil; ponerse a 800+ con sombras.
 4. antialias + pixelRatio 2 + PCF 2048 en pantallas grandes (coste de relleno).
+5. (arreglado 2026-12) Costes de un solo golpe al entrar o al ver algo por primera vez:
+   - Máscara de hierba de una región: ~305k llamadas a `valdoriaAt` = **1,1 s congelado** al primer fotograma (la de Aldamar, 0,7 s más, al entrar). Ahora se rellena por filas con presupuesto de 7 ms/fotograma (bisección) y textura que se sube en caliente: ~0,8 s repartidos, sobre todo durante la pantalla de conexión (world/grass.ts).
+   - Fondo del minimapa prerenderizado la primera vez que se dibuja (~100-300 ms): ahora se precalienta con `setTimeout` mientras se está en la pantalla de conexión (ui/minimap.ts).
+   - Compilación de sombreadores al ver por primera vez un material (mob, portal, anochecer): `renderer.compileAsync(scene, camera)` al arrancar los compila en segundo plano.
+   - `shipArrives` buscaba la llegada de un barco en pasos de 1 s (hasta 1200 × `shipPoses` = 7 ms cada 250 ms cerca de un embarcadero): ahora a saltos de 10 s + el minuto exacto (~0,05 ms).
 
 ## Recomendaciones cliente
 - P0: sombras solo para jugadores/lobos/edificios cercanos: quitar castShadow a hierba, árboles lejanos y muralla; o `shadowMap.autoUpdate=false` y actualizar cada N frames/al moverse >2 m.

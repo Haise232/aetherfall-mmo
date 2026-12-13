@@ -94,7 +94,7 @@ function createOne(scene: THREE.Scene, def: NpcDef) {
       greetCooldown -= dt;
       const near = d < GREET_RANGE;
       if (near && !wasNear && !talking) {
-        npc.emote("Interact");
+        npc.emote("Waving"); // saluda con la mano al verte llegar
         if (greetCooldown <= 0 && def.greet.length) { bubble.show(def.greet[greetIdx++ % def.greet.length]!, 3.2); greetCooldown = 20; }
       }
       wasNear = near;

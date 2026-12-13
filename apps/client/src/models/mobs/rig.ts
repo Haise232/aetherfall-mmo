@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import type { MobModel } from "./types";
+import { sharedClips } from "../character";
 
 const loader = new GLTFLoader(), cache = new Map<string, Promise<GLTF>>();
 export const loadGlb = (url: string) => { let p = cache.get(url); if (!p) { p = loader.loadAsync(url); cache.set(url, p); } return p; };
@@ -20,6 +21,8 @@ export interface RigCfg {
   walkRef: number; runRef: number; runAt: number;
   /** Duración deseada de cada golpe (s); la animación se acelera o frena para ajustarse. */
   attackSec: number;
+  /** Además de las suyas, las animaciones compartidas de KayKit Character Animations (modelos sin clips propios). */
+  shared?: boolean;
 }
 
 const hitMat = new THREE.MeshBasicMaterial({ visible: false });
@@ -46,7 +49,7 @@ export class RigMob implements MobModel {
     const blob = new THREE.Mesh(blobGeo, BLOB); blob.scale.setScalar(cfg.hit[0] * 0.62); blob.position.y = 0.09; blob.renderOrder = 2;
     this.holder.scale.setScalar(cfg.scale);
     this.group.add(blob, this.holder, this.hitbox);
-    void cfg.gltf.then(g => this.build(g));
+    void Promise.all([cfg.gltf, cfg.shared ? sharedClips() : Promise.resolve([])]).then(([g, extra]) => this.build(g, extra));
   }
 
   /** Lo que cada modelo necesita antes de verse: materiales, accesorios, huesos. */
@@ -55,7 +58,7 @@ export class RigMob implements MobModel {
   protected onUpdate(_dt: number, _speed: number): void {}
   protected onAttack(): void {}
 
-  private build(g: GLTF) {
+  private build(g: GLTF, extra: THREE.AnimationClip[]) {
     const model = SkeletonUtils.clone(g.scene);
     model.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = false; m.frustumCulled = false; } });
     this.onBuild(model);
@@ -66,7 +69,7 @@ export class RigMob implements MobModel {
     });
     this.model = model; this.holder.add(model);
     this.mixer = new THREE.AnimationMixer(model);
-    for (const clip of g.animations) this.actions.set(clip.name, this.mixer.clipAction(clip));
+    for (const clip of [...g.animations, ...extra]) if (!this.actions.has(clip.name)) this.actions.set(clip.name, this.mixer.clipAction(clip));
     this.mixer.addEventListener("finished", () => { this.oneShot = ""; });
     if (this.dead) { this.play(this.cfg.clips.death, 0, true); this.mixer.update(10); } // aparece ya caído
     this.update(0, 0);
