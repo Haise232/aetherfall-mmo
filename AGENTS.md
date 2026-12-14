@@ -94,6 +94,7 @@ Luego abre `http://localhost:8787`.
 - Hierba: además del viento, ondas de brillo de las ráfagas (`vWave`) y corros de otro tono (`vHue`).
 - Era de hielo (`blizzard`, radio 34): deja un campo (`EpicDef.field`: `sec`, `every`, `mult`) que el servidor lleva en `Zone.fields` (`stepFields`: tic de daño sin aturdir y ralentización a los enemigos dentro). El cliente mantiene el glaciar, la capa de hielo, la corona de témpanos y la aurora lo mismo (`HOLD = field.sec`) y luego se derrite. Los árboles del área se congelan (`charTrees(..., true)`): la escarcha va codificada en la parte entera del color de instancia (`frostColor` de `snowCover.ts`) y la pinta el sombreador de `snowable`. Pruebas: `npx tsx tools/bots/field-check.ts`.
 - Marcas del suelo más duraderas (`MARK` en `envFx.ts`: quemado y cráteres 300 s, escarcha 150 s; agujeros `HOLE_LIFE` 300 s).
+- La Creación (Mago de la Luz) es una «Génesis»: el Creador es un ser de luz (`etherealize`: translúcido con fresnel dorado, hay que reaplicar el brillo cada fotograma porque `Character.update` lo reinicia), con tres pares de alas (`wingMat`), un mandala de halo y otro en el suelo (`mandalaTex`). Al soltarla, el mandala se abre, brota un prado de flores de luz (`meadow`, 40 s), mariposas de luz y una columna de luz sobre cada aliado (`EpicDeps.friends`).
 - Probar definitivas épicas con `?debug`: `__epic(clave, s)` conjura y suelta (clave de `EPICS`: `divine_sword`, `ecatombe`, `yggdrasil`...). En máquinas lentas (el `dt` se limita a 0,1 s): `__epic(clave, 0)`, `__epicStep(s)` (adelanta la escena y la cámara de cine) y `__epicRelease(clave)`.
 
 ### Animaciones compartidas (personajes vivos)
@@ -117,6 +118,7 @@ Luego abre `http://localhost:8787`.
 - `passive` (`PassiveDef`) y `mount` (`MountId`) en cada clase; las formas bendecidas pueden sobrescribirlos en su estilo. Usa `passiveOf(look)` y `mountOf(look)`.
 - Las pasivas las aplica el servidor (`damage`, `step`, enfriamientos en `skill`); el cliente replica velocidad y enfriamiento para la predicción y la barra.
 - Solo la escoba vuela (`MOUNTS[...].flies`); `fly` en el protocolo significa "montado".
+- Control de vuelo (`control()` en `main.ts`): W vuela recto; Espacio sube y Shift/C baja. Solo mientras diriges la cámara con el ratón (botón derecho o V) avanzar sigue la mirada, respecto a la inclinación que tenía al empezar (`flyRef`); antes se medía contra una inclinación fija y con la cámara baja se subía sin parar. Sin subir ni bajar, `pred.y` se acerca a la `y` del servidor.
 
 ### Cielo y ciclo de día y noche
 - `apps/client/src/world/sky.ts`: cúpula con shader (degradado, sol, luna, estrellas, nubes) y control de luces, niebla, farolas y ventanas.

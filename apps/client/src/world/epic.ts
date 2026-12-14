@@ -30,6 +30,8 @@ export interface EpicDeps {
   camera: THREE.PerspectiveCamera;
   /** Personaje que lanza (posición de los pies, hacia dónde mira y su modelo). */
   actor(id: number): EpicActor | undefined;
+  /** Jugadores vivos a menos de `r` m de (x, z) (los que sana La Creación). */
+  friends(x: number, z: number, r: number): { id: number; pos: THREE.Vector3 }[];
   /** Enemigos (criaturas) a menos de `r` m de (x, z). */
   foes(x: number, z: number, r: number): { id: number; pos: THREE.Vector3 }[];
   /** Hunde (y < 0) o devuelve (0) el dibujo de una criatura (raíces de Yggdrasil). */
@@ -55,7 +57,7 @@ interface King { root: THREE.Group; throne: THREE.Group; orb: THREE.Mesh; mats: 
 interface Storm { root: THREE.Group; vortex: THREE.Group; funnel: THREE.Group; funMat: THREE.MeshBasicMaterial; shaft: THREE.MeshBasicMaterial; fade: THREE.Material[]; rings: THREE.Mesh[]; rain: LocalRain; t: number; alive: boolean }
 interface Rift { root: THREE.Group; fade: THREE.Material[]; motes: boolean; c: THREE.Vector3 }
 interface Tree { root: THREE.Group; tree: THREE.Group; crowns: THREE.Group[]; bark: THREE.MeshStandardMaterial; mats: THREE.MeshStandardMaterial[]; leaves: boolean; c: THREE.Vector3 }
-interface Creator { god: Character; halo: THREE.Mesh; spark: THREE.Mesh; rift: Rift; from: THREE.Vector3; gap: THREE.Vector3; u: number; leaving: boolean }
+interface Creator { god: Character; halo: THREE.Mesh; spark: THREE.Mesh; rift: Rift; from: THREE.Vector3; gap: THREE.Vector3; u: number; leaving: boolean; wings: THREE.Group; wingM: THREE.ShaderMaterial; ground: THREE.Mesh | null; t: number }
 interface LocalRain { lines: THREE.LineSegments; on: boolean; k: number; c: THREE.Vector3; half: number; vel: Float32Array }
 
 export function createEpic(d: EpicDeps) {
@@ -910,15 +912,112 @@ export function createEpic(d: EpicDeps) {
 
   // ================= La Creación =================
   /** El Creador, un mago gigante y luminoso, baja del cielo abierto y tiende el índice hacia el del mago que levita. */
+  // ================= La Creación (Génesis) =================
+  // El Creador es un ser de luz (translúcido, con el borde encendido), con tres pares de alas y un mandala de geometría
+  // sagrada por halo; al tocarse los dedos, la vida brota del suelo: un prado de flores de luz, mariposas y columnas
+  // de luz sobre cada aliado sanado.
+  let mandalaT: THREE.Texture | null = null;
+  const mandalaTex = () => {
+    if (mandalaT) return mandalaT;
+    const S = 512, m = S / 2, c = document.createElement("canvas"); c.width = c.height = S;
+    const g = c.getContext("2d")!;
+    g.strokeStyle = "#ffffff"; g.shadowColor = "#ffe9a8"; g.shadowBlur = 10; g.lineWidth = 3;
+    const circ = (x: number, y: number, r: number) => { g.beginPath(); g.arc(x, y, r, 0, TAU); g.stroke(); };
+    for (const r of [250, 238, 170, 92]) circ(m, m, r);
+    const fr = 46; // flor de la vida: 19 círculos
+    circ(m, m, fr);
+    for (let ring = 1; ring <= 2; ring++) for (let k = 0; k < 6 * ring; k++) {
+      const a = (k / (6 * ring)) * TAU, rr2 = ring === 1 ? fr : fr * Math.sqrt(3) * (k % 2 ? 1 : 2 / Math.sqrt(3));
+      circ(m + Math.cos(a) * rr2, m + Math.sin(a) * rr2, fr);
+    }
+    g.lineWidth = 2; // dos triángulos (estrella) y radios
+    for (const off of [0, Math.PI]) { g.beginPath(); for (let k = 0; k <= 3; k++) { const a = off - Math.PI / 2 + (k / 3) * TAU; const x = m + Math.cos(a) * 170, y = m + Math.sin(a) * 170; if (k) g.lineTo(x, y); else g.moveTo(x, y); } g.stroke(); }
+    for (let k = 0; k < 36; k++) { const a = (k / 36) * TAU; g.beginPath(); g.moveTo(m + Math.cos(a) * 176, m + Math.sin(a) * 176); g.lineTo(m + Math.cos(a) * (k % 3 ? 226 : 238), m + Math.sin(a) * (k % 3 ? 226 : 238)); g.stroke(); }
+    for (let k = 0; k < 12; k++) { const a = (k / 12) * TAU; g.beginPath(); g.arc(m + Math.cos(a) * 204, m + Math.sin(a) * 204, 9, 0, TAU); g.stroke(); }
+    mandalaT = new THREE.CanvasTexture(c); mandalaT.colorSpace = THREE.SRGBColorSpace;
+    return mandalaT;
+  };
+  const mandala = (size: number, color: number, opacity: number) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), glowMat(color, opacity, true, mandalaTex()));
+    return m;
+  };
+  /** Ala de luz: plumas en abanico con borde festoneado (sombreador aditivo); x de 0 (hombro) a 1 (punta). */
+  const wingMat = () => new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, uniforms: { uA: { value: 0 }, uT: { value: 0 } },
+    vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: `varying vec2 vUv; uniform float uA; uniform float uT;
+      void main() {
+        vec2 p = vec2(vUv.x, vUv.y - 0.32); float r = length(p), a = atan(p.y, p.x);
+        float fe = 0.5 + 0.5 * cos(a * 30.0), len = mix(0.55, 1.0, smoothstep(-0.9, 0.9, a)) * (0.9 + 0.1 * fe);
+        float body = (1.0 - smoothstep(len - 0.12, len, r)) * smoothstep(-1.3, -0.5, a) * (1.0 - smoothstep(1.35, 1.6, a)) * smoothstep(0.0, 0.05, vUv.x);
+        float vein = pow(fe, 6.0) * smoothstep(0.1, 0.8, r);
+        float shimmer = 0.75 + 0.25 * sin(r * 22.0 - uT * 3.0);
+        vec3 col = mix(vec3(1.0, 0.97, 0.88), vec3(1.0, 0.78, 0.35), smoothstep(0.2, 1.0, r));
+        gl_FragColor = vec4(col * body * (0.35 + 0.65 * vein) * shimmer * uA, 1.0);
+      }`,
+  });
+  /** Vuelve al gigante un ser de luz: translúcido, dorado y con el contorno encendido (fresnel). */
+  const etherealize = (god: Character) => {
+    for (const m of god.materials) {
+      m.emissive.setHex(0xffd27a); m.emissiveIntensity = 0.85; m.emissiveMap = m.map; // (Character.update lo reinicia cada fotograma)
+      if (m.userData.ether) continue;
+      m.userData.ether = true;
+      m.color.setHex(0xffe6b0); m.transparent = true; m.opacity = 0.62; m.depthWrite = false;
+      m.onBeforeCompile = sh => {
+        sh.fragmentShader = sh.fragmentShader.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+          float etF = pow(1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0), 2.0);
+          totalEmissiveRadiance += vec3(1.0, 0.85, 0.5) * etF * 4.0; diffuseColor.a = mix(diffuseColor.a, 1.0, etF);`);
+      };
+      m.customProgramCacheKey = () => "epic-ether";
+      m.needsUpdate = true;
+    }
+  };
+  /** Prado de la Génesis: flores de luz que brotan en una ola desde `at`, duran `hold` s y se marchitan. */
+  const meadow = (at: THREE.Vector3, R: number, hold: number) => {
+    const N = 1200, stemG = new THREE.CylinderGeometry(0.03, 0.045, 1, 4).translate(0, 0.5, 0), bloomG = new THREE.IcosahedronGeometry(0.3, 0).scale(1, 0.42, 1);
+    const stems = new THREE.InstancedMesh(stemG, new THREE.MeshStandardMaterial({ color: 0x5fae4a, roughness: 0.8, emissive: 0x1c3a12 }), N);
+    const blooms = new THREE.InstancedMesh(bloomG, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, emissive: 0xffe6b0, emissiveIntensity: 0.55 }), N);
+    const PAL = [0xffffff, 0xfff0b0, 0xffd1e6, 0xcfe8ff, 0xffe08c], col = new THREE.Color();
+    const fl: { x: number; z: number; h: number; s: number; t0: number; ry: number }[] = [];
+    for (let i = 0; i < N; i++) {
+      const a = Math.random() * TAU, r = R * Math.sqrt(Math.random()), x = at.x + Math.cos(a) * r, z = at.z + Math.sin(a) * r;
+      fl.push({ x, z, h: rr(0.4, 0.95), s: rr(0.8, 1.6), t0: 0.3 + r / 18 + Math.random() * 0.25, ry: Math.random() * TAU });
+      blooms.setColorAt(i, col.setHex(PAL[i % PAL.length]!));
+    }
+    stems.frustumCulled = blooms.frustumCulled = false; root.add(stems, blooms);
+    const mm = new THREE.Matrix4(), q = new THREE.Quaternion(), sv = new THREE.Vector3(), pv = new THREE.Vector3(), up = v3(0, 1, 0);
+    const total = (fl.at(-1)?.t0 ?? 0) + R / 18 + 1.5 + hold + 4;
+    let t = 0;
+    run(total, (_k, dt) => {
+      t += dt;
+      const wilt = 1 - smooth(total - 4, total, t);
+      for (let i = 0; i < N; i++) {
+        const f = fl[i]!, g = clamp01((t - f.t0) / 0.7), e = Math.max(0.001, E.outBack(g) * wilt), sway = Math.sin(t * 1.7 + i) * 0.08 * e;
+        q.setFromAxisAngle(up, f.ry);
+        mm.compose(pv.set(f.x, 0, f.z), q, sv.set(f.s, f.h * f.s * e, f.s)); stems.setMatrixAt(i, mm);
+        mm.compose(pv.set(f.x + sway, f.h * f.s * e, f.z), q, sv.setScalar(f.s * e)); blooms.setMatrixAt(i, mm);
+        if (g > 0 && g < 0.12 && Math.random() < 0.3) parts.g(f.x, 0.3, f.z, 0, rr(1, 2.5), 0, 0xfff2c0, 0.18, 0.9, { drag: 1.5 }); // cada flor al brotar suelta un destello
+      }
+      stems.instanceMatrix.needsUpdate = blooms.instanceMatrix.needsUpdate = true;
+    }, 0, () => { dispose(stems); dispose(blooms); });
+  };
+
   const creatorHand = (ch: Chan, me: EpicActor) => {
     const G = 2.6, dir = ch.dir, from = dir.clone().multiplyScalar(0.75).add(v3(0, 0.66, 0)).normalize();
     const god = new Character(playerLook(["mage", 0, 0]), { scale: G }); root.add(god.group);
     god.group.rotation.y = Math.atan2(-dir.x, -dir.z);
-    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.36 * G, 0.04 * G, 8, 32), glowMat(0xffeb99, 0)); root.add(halo);
+    const halo = mandala(2.6 * G, 0xffe39a, 0); root.add(halo); // mandala de geometría sagrada detrás de la cabeza
+    const wingM = wingMat(), wings = new THREE.Group(); root.add(wings);
+    for (const [side, tilt, len] of [[1, 0.75, 1], [1, 0.1, 1.15], [1, -0.55, 0.85], [-1, 0.75, 1], [-1, 0.1, 1.15], [-1, -0.55, 0.85]] as const) {
+      const w = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).translate(0.5, 0.18, 0), wingM); w.scale.set(side * 3.4 * G * len, 2.6 * G * len, 1); w.rotation.z = side * tilt; w.userData.tilt = tilt; w.userData.side = side;
+      wings.add(w);
+    }
+    const ground = mandala(18, GOLD, 0); ground.rotation.x = -Math.PI / 2; ground.position.copy(me.pos).setY(0.08); root.add(ground);
+    run(ch.dur, k => { (ground.material as THREE.MeshBasicMaterial).opacity = 0.75 * smooth(0, 0.3, k); ground.scale.setScalar(lerp(0.3, 1, E.outCubic(k))); });
     const spark = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), glowMat(0xfffae6, 0)); root.add(spark);
     const rift = skyRift(me.pos.clone().addScaledVector(dir, 6), ch.dur);
-    const C: Creator = { god, halo, spark, rift, from, gap: me.pos.clone().setY(2.2), u: 0, leaving: false };
-    run(ch.dur * 0.4, k => { (halo.material as THREE.MeshBasicMaterial).opacity = 0.9 * k; });
+    const C: Creator = { god, halo, spark, rift, from, gap: me.pos.clone().setY(2.2), u: 0, leaving: false, wings, wingM, ground, t: 0 };
+    run(ch.dur * 0.4, k => { (halo.material as THREE.MeshBasicMaterial).opacity = 0.9 * k; wingM.uniforms.uA!.value = 0.9 * k; });
     run(0.6, k => { (spark.material as THREE.MeshBasicMaterial).opacity = 0.9 * k; }, ch.dur * 0.75);
     ch.creator = C;
   };
@@ -927,8 +1026,12 @@ export function createEpic(d: EpicDeps) {
   const placeCreator = (C: Creator, ch: Chan | undefined, me: EpicActor | undefined, dt: number) => {
     const god = C.god, G = 2.6;
     god.chant.point = smooth(0.3, 0.65, C.u);
-    god.update(dt, 0);
-    for (const m of god.materials) if (m.emissive.getHex() !== 0xffebb8) { m.emissive.setHex(0xffebb8); m.emissiveIntensity = 0.45; m.emissiveMap = m.map; }
+    god.update(dt, 0); etherealize(god);
+    C.t += dt; C.wingM.uniforms.uT!.value = C.t;
+    C.halo.rotateZ(dt * 0.25); if (C.ground) C.ground.rotation.z += dt * 0.15;
+    // las alas siguen la espalda del Creador y baten despacio
+    C.wings.position.copy(god.group.position).add(v3(0, 1.45 * G * god.group.scale.x, 0)); C.wings.rotation.y = god.group.rotation.y; C.wings.scale.setScalar(god.group.scale.x);
+    for (const w of C.wings.children) w.rotation.set(0, w.userData.side * (0.35 + 0.18 * Math.sin(C.t * 1.3)), w.userData.side * (w.userData.tilt + 0.06 * Math.sin(C.t * 1.3 + 0.5)));
     if (C.leaving || !me) return;
     const dir = ch?.dir ?? v3(0, 0, 1);
     if (!me.char?.fingerTip("l", tip)) tip.copy(me.pos).add(v3(0, 1.1 + (me.char?.chant.lev ?? 0), 0)).addScaledVector(dir, 0.6);
@@ -939,8 +1042,8 @@ export function createEpic(d: EpicDeps) {
     C.gap.copy(tip).addScaledVector(dir, gap * 0.5);
     C.spark.position.copy(C.gap);
     god.group.updateMatrixWorld(true);
-    C.halo.position.copy(god.group.position).add(v3(0, 1.85 * G, 0)).addScaledVector(dir, 0.28 * G);
-    C.halo.rotation.y = god.group.rotation.y;
+    C.halo.position.copy(god.group.position).add(v3(0, 1.8 * G, 0)).addScaledVector(dir, 0.45 * G);
+    C.halo.rotation.set(0, god.group.rotation.y, C.halo.rotation.z);
   };
   /** El Creador vuelve al cielo y se deshace en luz. */
   const creatorLeave = (C: Creator, dur: number) => {
@@ -949,7 +1052,8 @@ export function createEpic(d: EpicDeps) {
     run(dur, k => {
       const e = E.inOutSine(k); C.god.group.position.copy(p0).addScaledVector(C.from, 40 * e); C.halo.position.copy(h0).addScaledVector(C.from, 40 * e);
       C.god.group.scale.setScalar(Math.max(0.01, 1 - E.inQuad(k))); (C.halo.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - k); (C.spark.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - clamp01(k * 2));
-    }, 0, () => { creators.delete(C); C.god.group.removeFromParent(); dispose(C.halo); dispose(C.spark); });
+      C.wingM.uniforms.uA!.value = 0.9 * (1 - k); C.wings.position.copy(C.god.group.position).add(v3(0, 1.45 * 2.6 * C.god.group.scale.x, 0)); C.wings.scale.setScalar(C.god.group.scale.x);
+    }, 0, () => { creators.delete(C); C.god.group.removeFromParent(); dispose(C.halo); dispose(C.spark); dispose(C.wings); dispose(C.ground); });
     riftClose(C.rift, dur * 1.4);
     modTo("holy", 0, 1.2);
   };
@@ -959,6 +1063,21 @@ export function createEpic(d: EpicDeps) {
     const at = pos.clone().setY(0);
     if (C) { lightExplosion(C.gap, 9); after(CREATION_HOLD * 0.55, () => creatorLeave(C, 2.6)); }
     else { d.flash(0.8); ringFx(at, 6, GOLD, 0.6); }
+    // Génesis: el mandala del suelo se abre por todo el campo y la vida brota en una ola
+    const gm = C?.ground ?? (() => { const m = mandala(18, GOLD, 0.75); m.rotation.x = -Math.PI / 2; m.position.copy(at).setY(0.08); root.add(m); return m; })();
+    const R = Math.min(radius, 42), g0 = gm.scale.x;
+    run(7, (k, dt) => { gm.scale.setScalar(lerp(g0, (R * 2.1) / 18, E.outCubic(clamp01(k / 0.35)))); (gm.material as THREE.MeshBasicMaterial).opacity = 0.75 * (1 - smooth(0.4, 1, k)); gm.rotation.z += dt * 0.3; }, 0, () => dispose(gm));
+    if (C) C.ground = null; // ahora lo lleva esta tarea
+    meadow(at, R, 40);
+    // mariposas de luz que revolotean sobre el prado
+    run(9, (_k, dt) => { for (let i = 0; i < Math.round(dt * 22 + Math.random() * 0.6); i++) { const a = Math.random() * TAU, r = R * Math.sqrt(Math.random()); parts.g(at.x + Math.cos(a) * r, rr(0.4, 2), at.z + Math.sin(a) * r, rnd(1.6), rr(0.4, 1.4), rnd(1.6), Math.random() < 0.5 ? 0xfff2c0 : 0xffd1e6, rr(0.14, 0.24), rr(2.5, 4), { drag: 0.3, grav: -0.15 }); } }, 0.8);
+    // una columna de luz sobre cada aliado sanado
+    for (const f of d.friends(at.x, at.z, radius).slice(0, 24)) {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.3, 60, 16, 1, true).translate(0, 30, 0), glowMat(0xfff2c0, 0)); col.position.copy(f.pos).setY(0); root.add(col);
+      const dly = Math.min(3, Math.hypot(f.pos.x - at.x, f.pos.z - at.z) / 18) + 0.3;
+      run(2.2, k => { (col.material as THREE.MeshBasicMaterial).opacity = 0.55 * Math.sin(Math.PI * k); col.scale.set(lerp(1.4, 0.5, k), 1, lerp(1.4, 0.5, k)); }, dly, () => dispose(col));
+      after(dly, () => { ringFx(f.pos.clone().setY(0.1), 2.6, 0xfff2c0, 0.8); for (let i = 0; i < 26; i++) parts.g(f.pos.x + rnd(0.8), rr(0.2, 2), f.pos.z + rnd(0.8), rnd(0.5), rr(2, 5), rnd(0.5), i % 2 ? GOLD : 0xffffff, rr(0.12, 0.25), 1.4, { drag: 0.8 }); });
+    }
     ringFx(at, radius, GOLD, 2.4); ringFx(at, radius * 0.6, 0xfff6da, 1.8);
     run(4, (_k, dt) => { const cp = camera.position; for (let i = 0; i < Math.round(dt * 70); i++) parts.g(cp.x + rnd(70), cp.y + 18 + rnd(4), cp.z + rnd(70), rnd(1), -rr(3, 6), rnd(1), Math.random() < 0.5 ? GOLD : 0xfff6da, rr(0.15, 0.4), 3.5, { drag: 0 }); });
     modTo("holy", 0.8, 0.8); modTo("holy", 0, 7, 0.8);

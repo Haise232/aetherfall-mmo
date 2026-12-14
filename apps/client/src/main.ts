@@ -836,8 +836,8 @@ function renderPanel() {
 // R: subir o bajar de la montura · en escoba: Espacio sube, Shift (o C) baja
 const keys = new Set<string>();
 const cam = { yaw: Math.PI, pitch: 0.38, dist: 13 }; // yaw PI = mirando al norte, hacia el castillo
-// Vuelo: al avanzar se sigue la mirada. Con la cámara en FLIGHT_LEVEL (la vista normal) se vuela recto;
-// mirando más abajo se pica y más arriba se asciende.
+// Vuelo: W vuela recto; Espacio sube y Shift (o C) baja. Mientras diriges la cámara con el ratón (botón derecho o V),
+// al avanzar se sigue la mirada: bajarla pica y subirla asciende (respecto a donde estaba al empezar).
 // Dentro de la catedral la cámara se acerca lo necesario para no salirse de la sala en la que está el personaje.
 let camRoomDist = 13;
 function roomCamDist(t: THREE.Vector3, yaw: number, pitch: number, want: number, prev: number, dt: number) {
@@ -855,7 +855,8 @@ function roomCamDist(t: THREE.Vector3, yaw: number, pitch: number, want: number,
   const goal = best < 0 ? want : Math.max(1.1, best);
   return goal < prev ? prev + (goal - prev) * Math.min(1, dt * 16) : prev + (goal - prev) * Math.min(1, dt * 5);
 }
-const FLIGHT_LEVEL = 0.32, PITCH_MIN_FLY = -0.95, PITCH_MIN_WALK = -0.3;
+const PITCH_MIN_FLY = -0.95, PITCH_MIN_WALK = -0.3;
+let flyRef: number | null = null; // inclinación de la cámara al empezar a dirigir el vuelo con el ratón
 let charYaw = Math.PI;
 let lmb = false, rmb = false, dragDist = 0, bothHeld = false; // bothHeld: se pulsaron los dos botones (al soltar no es un clic)
 const typing = () => document.activeElement instanceof HTMLInputElement;
@@ -1293,6 +1294,11 @@ const epic = createEpic({
     const v = views.get(id); if (!v) return undefined;
     return { pos: id === myId ? new THREE.Vector3(pred.x, 0, pred.z) : v.group.position, ry: v.rot.rotation.y, char: v.player };
   },
+  friends(x, z, r) {
+    const out: { id: number; pos: THREE.Vector3 }[] = [];
+    for (const v of views.values()) if (v.player && !v.wolf && !v.dragon && !v.state.dead && Math.hypot(v.tx - x, v.tz - z) <= r) out.push({ id: v.state.id, pos: v.group.position.clone() });
+    return out;
+  },
   foes(x, z, r) {
     const out: { id: number; pos: THREE.Vector3 }[] = [];
     for (const v of views.values()) if (v.wolf && !v.state.dead && Math.hypot(v.tx - x, v.tz - z) <= r) out.push({ id: v.state.id, pos: v.group.position.clone() });
@@ -1660,8 +1666,12 @@ function control(dt: number, me: View, now: number) {
   let dx = fx * fwd + rx * side, dz = fz * fwd + rz * side;
   const len = Math.hypot(dx, dz);
   if (len > 1) { dx /= len; dz /= len; }
-  if (airborne() && fwd !== 0) {
-    const raw = Math.max(-1.2, Math.min(1.2, (FLIGHT_LEVEL - cam.pitch) * 1.4)), a = Math.abs(raw) < 0.1 ? 0 : raw; // zona muerta: recto
+  // la mirada solo manda la altura mientras la diriges con el ratón (botón derecho o ratón bloqueado con V), respecto a
+  // la inclinación que tenía la cámara al empezar: así con la cámara baja W ya no sube sin parar (la cámara sube contigo)
+  const steer = airborne() && (rmb || mouseLocked);
+  if (steer && flyRef === null) flyRef = cam.pitch; else if (!steer) flyRef = null;
+  if (airborne() && fwd !== 0 && flyRef !== null) {
+    const raw = Math.max(-1.2, Math.min(1.2, (flyRef - cam.pitch) * 1.6)), a = Math.abs(raw) < 0.12 ? 0 : raw - Math.sign(raw) * 0.12; // zona muerta: recto
     const c = Math.cos(a);
     dx = fx * fwd * c + rx * side; dz = fz * fwd * c + rz * side;
     const l2 = Math.hypot(dx, dz); if (l2 > 1) { dx /= l2; dz /= l2; }
@@ -1728,7 +1738,12 @@ function control(dt: number, me: View, now: number) {
         }
       }
     }
-    if (airborne()) pred.y = clampFlyY(pred.x, pred.z, Math.max(FLY.minY, Math.min(FLY.maxY, pred.y + dy * FLY.vSpeed * dt)));
+    if (airborne()) {
+      pred.y = clampFlyY(pred.x, pred.z, Math.max(FLY.minY, Math.min(FLY.maxY, pred.y + dy * FLY.vSpeed * dt)));
+      // sin subir ni bajar, la altura se acerca a la del servidor (un tirón o una pestaña en segundo plano las separan)
+      const sy = me.state.y ?? 0;
+      if (dy === 0 && sent.dy === 0 && me.state.fly && Math.abs(sy - pred.y) > 0.3) pred.y += (sy - pred.y) * Math.min(1, dt * 3);
+    }
     else pred.y = Math.max(0, pred.y - FLY.fallSpeed * dt);
     // ¿te mueves tú? (si no, la reconciliación espera a que el servidor también se pare)
     const moved = (manual && !stunned) || auto || rolling;
