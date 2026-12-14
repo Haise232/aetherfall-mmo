@@ -52,6 +52,7 @@ interface Chan {
   c: THREE.Vector3; ry: number; at: THREE.Vector3; dir: THREE.Vector3; radius: number;
   owner: object; circle: THREE.Group; sig: THREE.Group; said: number; nextAnim: number; motes: number;
   king?: King; storm?: Storm; rift?: Rift; tree?: Tree; creator?: Creator; ice?: THREE.Group; water?: THREE.Group;
+  stars?: { g: THREE.Group; portal: THREE.Mesh; nm: THREE.ShaderMaterial; ring: THREE.Mesh; pts: THREE.Vector3[]; marks: THREE.Mesh[] };
 }
 interface King { root: THREE.Group; throne: THREE.Group; orb: THREE.Mesh; mats: THREE.Material[]; fireOn: boolean; pr: number }
 interface Storm { root: THREE.Group; vortex: THREE.Group; funnel: THREE.Group; funMat: THREE.MeshBasicMaterial; shaft: THREE.MeshBasicMaterial; fade: THREE.Material[]; rings: THREE.Mesh[]; rain: LocalRain; t: number; alive: boolean }
@@ -1087,6 +1088,135 @@ export function createEpic(d: EpicDeps) {
     if (mine) shakeAt(at, 0.4, 50);
   };
 
+  // ================= El Juicio de las Estrellas =================
+  // Un portal estelar se abre sobre el mago; al soltarlo caen siete estrellas fugaces que dejan una constelación de luz
+  // en el suelo (estrellas grabadas unidas por líneas) y lazos de luz que atan a cada enemigo a la estrella más cercana.
+  const STAR_C = 0xbfd4ff, STAR_Y = 58;
+  let starT: THREE.Texture | null = null;
+  const starTex = () => {
+    if (starT) return starT;
+    const S = 256, m = S / 2, c = document.createElement("canvas"); c.width = c.height = S;
+    const g = c.getContext("2d")!, gr = g.createRadialGradient(m, m, 0, m, m, m);
+    gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(0.18, "rgba(220,232,255,.9)"); gr.addColorStop(0.5, "rgba(150,180,255,.25)"); gr.addColorStop(1, "rgba(120,150,255,0)");
+    g.fillStyle = gr; g.fillRect(0, 0, S, S);
+    g.fillStyle = "rgba(255,255,255,.95)"; g.beginPath(); // estrella de cinco puntas
+    for (let k = 0; k <= 10; k++) { const a = -Math.PI / 2 + (k / 10) * TAU, r = k % 2 ? 24 : 92; const x = m + Math.cos(a) * r, y = m + Math.sin(a) * r; if (k) g.lineTo(x, y); else g.moveTo(x, y); }
+    g.fill();
+    g.strokeStyle = "rgba(220,232,255,.8)"; g.lineWidth = 3; g.beginPath(); g.arc(m, m, 110, 0, TAU); g.stroke();
+    starT = new THREE.CanvasTexture(c); starT.colorSpace = THREE.SRGBColorSpace;
+    return starT;
+  };
+  /** Los siete puntos de la constelación: el centro y seis alrededor, girados según hacia dónde mira el mago. */
+  const starPoints = (c: THREE.Vector3, R: number, ry: number) => {
+    const out = [c.clone()];
+    for (let i = 0; i < 6; i++) { const a = ry + (i / 6) * TAU + (i % 2 ? 0.18 : -0.1), r = R * (i % 2 ? 0.72 : 0.5); out.push(v3(c.x + Math.sin(a) * r, 0, c.z + Math.cos(a) * r)); }
+    return out;
+  };
+  /** Disco de nebulosa que gira (el portal estelar). */
+  const nebulaMat = () => new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, uniforms: { uT: { value: 0 }, uA: { value: 0 } },
+    vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: `varying vec2 vUv; uniform float uT; uniform float uA;
+      float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      void main() {
+        vec2 p = vUv - 0.5; float r = length(p) * 2.0, a = atan(p.y, p.x);
+        float sw = sin(a * 3.0 + r * 9.0 - uT * 1.4) * 0.5 + 0.5, sw2 = sin(a * 5.0 - r * 14.0 + uT * 0.9) * 0.5 + 0.5;
+        vec3 col = mix(vec3(0.25, 0.15, 0.6), vec3(0.45, 0.65, 1.0), sw) + vec3(0.9, 0.95, 1.0) * pow(sw2, 6.0) * 0.6;
+        vec2 cell = floor(vUv * 90.0); float st = step(0.985, h(cell)) * (0.5 + 0.5 * sin(uT * 4.0 + h(cell + 3.0) * 40.0));
+        float core = exp(-r * r * 9.0) * 1.6;
+        float m = (1.0 - smoothstep(0.75, 1.0, r));
+        gl_FragColor = vec4((col * (0.55 + 0.45 * sw) * m + vec3(st) * m + vec3(0.85, 0.9, 1.0) * core) * uA, 1.0);
+      }`,
+  });
+  const channelStars = (ch: Chan) => {
+    const g = new THREE.Group(); g.position.copy(ch.c); root.add(g);
+    const R = Math.min(ch.radius, 30), nm = nebulaMat();
+    const portal = new THREE.Mesh(new THREE.CircleGeometry(R * 0.9, 64), nm); portal.rotation.x = Math.PI / 2; portal.position.y = STAR_Y; g.add(portal);
+    const ring = mandala(R * 2.1, STAR_C, 0); ring.rotation.x = Math.PI / 2; ring.position.y = STAR_Y - 0.5; g.add(ring);
+    const pts = starPoints(ch.c, ch.radius, ch.ry), marks: THREE.Mesh[] = [];
+    for (const [i, p] of pts.entries()) { // dónde caerán: un anillo que se cierra
+      const m = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 40), glowMat(STAR_C, 0)); m.rotation.x = -Math.PI / 2; m.position.set(p.x - ch.c.x, 0.12, p.z - ch.c.z); g.add(m); marks.push(m);
+      run(ch.dur, k => { const e = smooth(0.15 + i * 0.05, 0.6 + i * 0.04, k); m.scale.setScalar(lerp(6, i ? 2.2 : 3.4, e)); (m.material as THREE.MeshBasicMaterial).opacity = 0.8 * e; }, 0, undefined, ch.owner);
+    }
+    run(ch.dur, (k, dt) => {
+      nm.uniforms.uT!.value += dt * (1 + k * 2); nm.uniforms.uA!.value = smooth(0, 0.5, k);
+      portal.scale.setScalar(lerp(0.1, 1, E.outCubic(clamp01(k / 0.6)))); portal.rotation.z += dt * (0.3 + k);
+      (ring.material as THREE.MeshBasicMaterial).opacity = 0.8 * smooth(0.1, 0.6, k); ring.rotation.z -= dt * 0.4;
+      for (let i = 0; i < Math.round(dt * 30 * k); i++) { const a = Math.random() * TAU, r = R * Math.sqrt(Math.random()) * 0.9; parts.g(ch.c.x + Math.cos(a) * r, STAR_Y - 1, ch.c.z + Math.sin(a) * r, 0, -rr(4, 10), 0, Math.random() < 0.6 ? 0xffffff : STAR_C, rr(0.12, 0.25), 1.2, { drag: 0.2 }); } // polvo de estrellas que cae
+    }, 0, undefined, ch.owner);
+    ch.stars = { g, portal, nm, ring, pts, marks };
+  };
+  const starfall = (c: THREE.Vector3, radius: number, ry: number, S: Chan["stars"], stun: number) => {
+    const g = new THREE.Group(); root.add(g);
+    const pts = S?.pts ?? starPoints(c, radius, ry), hold = EPICS.starfall.field?.sec ?? 15;
+    const top = S ? S.g.position.clone().setY(STAR_Y) : c.clone().setY(STAR_Y);
+    const lineM = glowMat(STAR_C, 0), starM = glowMat(0xffffff, 0, true, starTex()), tetherM = glowMat(0xe6eeff, 0);
+    const order = [1, 2, 3, 4, 5, 6, 0]; // el centro, la última y la más grande
+    let landed = 0;
+    order.forEach((i, n) => {
+      const p = pts[i]!, from = top.clone().add(v3(rnd(radius * 0.5), rnd(4), rnd(radius * 0.5))), big = i === 0, dly = n * 0.17 + (big ? 0.25 : 0);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(big ? 1.3 : 0.8, 14, 10), glowMat(0xffffff, 0.95)); head.visible = false; g.add(head);
+      const trail = new THREE.Mesh(new THREE.CylinderGeometry(0.05, big ? 1.1 : 0.7, 1, 10, 1, true).translate(0, -0.5, 0), glowMat(STAR_C, 0.7)); trail.visible = false; g.add(trail);
+      const dir = p.clone().setY(0.3).sub(from).normalize(), q = new THREE.Quaternion().setFromUnitVectors(v3(0, -1, 0), dir.clone().negate());
+      run(0.42, (k, dt) => {
+        head.visible = trail.visible = true;
+        const e = E.inQuad(k); head.position.lerpVectors(from, p.clone().setY(0.3), e);
+        trail.position.copy(head.position); trail.quaternion.copy(q); trail.scale.set(1, lerp(4, big ? 26 : 16, clamp01(k * 2)), 1);
+        for (let j = 0; j < Math.round(dt * 80); j++) parts.g(head.position.x + rnd(0.4), head.position.y + rnd(0.4), head.position.z + rnd(0.4), rnd(1), rnd(1), rnd(1), Math.random() < 0.5 ? 0xffffff : STAR_C, rr(0.12, 0.3), 0.6, { drag: 1 });
+      }, dly, () => {
+        dispose(head); dispose(trail);
+        d.flash(big ? 0.5 : 0.15); shakeAt(p, big ? 0.9 : 0.4, radius * 3); ringFx(p.clone().setY(0.15), big ? 10 : 5, STAR_C, 0.6);
+        impact(p, "light", big ? 5 : 2.5, big); sparks(p.clone().setY(0.6), "light", big ? 90 : 36, big ? 12 : 8, 0.9);
+        if (big) { lightExplosion(p.clone().setY(0.5), 6, 0xcfe0ff); d.hole(p.x, p.z, 2.4, 1.1); }
+        // la estrella queda grabada en el suelo
+        const st = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), starM); st.rotation.x = -Math.PI / 2; st.position.copy(p).setY(0.14); st.scale.setScalar(big ? 7 : 4.5); g.add(st);
+        st.userData.spin = (Math.random() - 0.5) * 0.6;
+        landed++;
+        if (S?.marks[i]) S.marks[i]!.visible = false;
+      });
+    });
+    // líneas de la constelación: el anillo exterior y los radios al centro, que se trazan cuando cae el centro
+    const links: [number, number][] = [[1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 1], [0, 1], [0, 3], [0, 5], [0, 2], [0, 4], [0, 6]];
+    const lines = links.map(([a, b], n) => {
+      const pa = pts[a]!, pb = pts[b]!, len = pa.distanceTo(pb);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 0.45).translate(0.5, 0, 0), lineM); m.rotation.set(-Math.PI / 2, 0, -Math.atan2(pb.z - pa.z, pb.x - pa.x)); m.position.copy(pa).setY(0.16); m.scale.x = 0.001; g.add(m);
+      run(0.5, k => { m.scale.x = Math.max(0.001, len * E.outCubic(k)); }, 1.6 + n * 0.05);
+      return { m, pa, pb, len };
+    });
+    // lazos de luz: cada enemigo dentro queda atado a la estrella más cercana mientras dura el aturdimiento
+    const tethers = new Map<number, THREE.Mesh>();
+    const tp = v3(), up = v3(0, 1, 0);
+    let t = 0;
+    run(hold + 2.5, (_k, dt) => {
+      t += dt;
+      const fade = 1 - smooth(hold, hold + 2.5, t);
+      lineM.opacity = 0.85 * smooth(1.6, 2.2, t) * fade * (0.8 + 0.2 * Math.sin(t * 3));
+      starM.opacity = 0.95 * fade * (0.85 + 0.15 * Math.sin(t * 2.3));
+      for (const o of g.children) if (o.userData.spin) o.rotation.z += dt * (o.userData.spin as number);
+      // chispas que suben de las líneas
+      for (let i = 0; i < Math.round(dt * 26 * fade); i++) { const L = lines[Math.floor(Math.random() * lines.length)]!; tp.lerpVectors(L.pa, L.pb, Math.random()); parts.g(tp.x, 0.2, tp.z, rnd(0.2), rr(0.8, 2.2), rnd(0.2), Math.random() < 0.5 ? 0xffffff : STAR_C, rr(0.08, 0.16), 1.2, { drag: 1 }); }
+      const live = t > 1.7 && t < 1.7 + stun ? d.foes(c.x, c.z, radius) : [];
+      const seen = new Set<number>();
+      for (const f of live) {
+        seen.add(f.id);
+        let tm = tethers.get(f.id);
+        if (!tm) { tm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1, 6, 1, true).translate(0, 0.5, 0), tetherM); g.add(tm); tethers.set(f.id, tm); }
+        let best = pts[0]!; for (const p of pts) if (p.distanceToSquared(f.pos) < best.distanceToSquared(f.pos)) best = p;
+        const a = best.clone().setY(0.3), b = f.pos.clone().setY(1.1), dv = b.clone().sub(a);
+        tm.position.copy(a); tm.quaternion.setFromUnitVectors(up, dv.clone().normalize()); tm.scale.set(1, dv.length(), 1);
+        if (Math.random() < dt * 8) parts.g(b.x, b.y, b.z, rnd(1), rnd(1), rnd(1), 0xffffff, 0.2, 0.4, { drag: 2 });
+      }
+      for (const [id, tm] of tethers) if (!seen.has(id)) { dispose(tm); tethers.delete(id); }
+      tetherM.opacity = 0.85 * (0.7 + 0.3 * Math.sin(t * 14));
+      void landed;
+    }, 0, () => dispose(g));
+    // el portal se cierra
+    if (S) {
+      const a0 = S.nm.uniforms.uA!.value as number;
+      run(2.2, (k, dt) => { S.nm.uniforms.uA!.value = a0 * (1 - k); S.nm.uniforms.uT!.value += dt * 3; (S.ring.material as THREE.MeshBasicMaterial).opacity = 0.8 * (1 - k); S.portal.scale.setScalar(Math.max(0.01, 1 - E.inQuad(k) * 0.6)); }, 1.4, () => dispose(S.g));
+    }
+  };
+
   // ================= Conjuro (para todos) =================
   const sub = document.createElement("div"), barT = document.createElement("div"), barB = document.createElement("div");
   for (const b of [barT, barB]) { b.style.cssText = "position:fixed;left:0;right:0;height:0;background:#000;pointer-events:none;z-index:5"; document.body.append(b); }
@@ -1115,6 +1245,7 @@ export function createEpic(d: EpicDeps) {
       case "divine_sword": ch.rift = skyRift(atV, dur); break;
       case "yggdrasil": ch.tree = yggGrow(atV, dur, atV.clone().sub(c)); me?.char?.cast("Cheer"); break;
       case "creation": if (me) creatorHand(ch, me); break;
+      case "starfall": channelStars(ch); break;
     }
     if (!ch.creator && key !== "divine_sword" && key !== "yggdrasil") me?.char?.cast("Spellcast_Long");
     if (mine) startCine(ch);
@@ -1143,7 +1274,11 @@ export function createEpic(d: EpicDeps) {
       if (ch.tree) { const T = ch.tree; run(1.5, k => { T.tree.scale.setScalar(Math.max(0.01, 1 - k)); }, 0, () => { tasks.cancel(T.root); dispose(T.root); }); }
       if (ch.ice) fadeOut(ch.ice, 0.6);
       if (ch.water) fadeOut(ch.water, 0.6);
-    } else if (ch.mine) holdCine(ch.key === "yggdrasil" ? 6.6 : ch.key === "creation" ? CREATION_HOLD : 3.4);
+      if (ch.stars) { const S = ch.stars, a0 = S.nm.uniforms.uA!.value as number; run(0.6, k => { S.nm.uniforms.uA!.value = a0 * (1 - k); }, 0, () => dispose(S.g)); fadeOut(S.g, 0.5); }
+    } else if (ch.mine) {
+      if (ch.key === "starfall") cine.style = "ground"; // conjurando mira al portal del cielo; al caer, el plano general del suelo
+      holdCine(ch.key === "yggdrasil" ? 6.6 : ch.key === "creation" ? CREATION_HOLD : 3.4);
+    }
   }
   function breakChant(id: number, silent = false) { const ch = chans.get(id); if (!ch) return; if (silent) { ch.mine = false; } endChant(ch, false); }
 
@@ -1181,7 +1316,7 @@ export function createEpic(d: EpicDeps) {
   function startCine(ch: Chan) {
     Object.assign(cine, { on: true, hold: 0, t: 0, dur: ch.dur, id: ch.id, yaw0: Math.atan2(camera.position.x - ch.c.x, camera.position.z - ch.c.z) });
     cine.c.copy(ch.c);
-    cine.style = ch.key === "ecatombe" ? "storm" : ch.key === "purgatory" || ch.key === "divine_sword" ? "king" : ch.key === "yggdrasil" ? "ygg" : ch.key === "creation" ? "creation" : "ground";
+    cine.style = ch.key === "ecatombe" || ch.key === "starfall" ? "storm" : ch.key === "purgatory" || ch.key === "divine_sword" ? "king" : ch.key === "yggdrasil" ? "ygg" : ch.key === "creation" ? "creation" : "ground";
     if (ch.key === "purgatory" && ch.king) cine.focus.copy(ch.king.root.position);
     else if (ch.key === "divine_sword") cine.focus.copy(ch.at);
     else if (ch.key === "yggdrasil") cine.focus.copy(ch.at);
@@ -1285,6 +1420,7 @@ export function createEpic(d: EpicDeps) {
         case "divine_sword": divineSword(ch?.at ?? c.clone().add(v3(0, 0, 9)), radius, ch?.rift); break;
         case "yggdrasil": { if (ch?.mine) prisonSub = { until: 0 }; yggdrasil(c, ch?.at ?? c.clone().add(v3(0, 0, 10)), radius, ch?.tree); break; }
         case "creation": creation(c, radius, ch?.creator, id === d.myId()); break;
+        case "starfall": starfall(c, radius, ch?.ry ?? 0, ch?.stars, sk.stun ?? 3); break;
       }
       if (ch?.creator) creators.add(ch.creator);
     },

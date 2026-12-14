@@ -499,7 +499,7 @@ body:has(#login.open, #create.open) :is(#info, #minimap, #me, #chat, #panel, #ta
 #skillwin .sw-slot h3 { margin: 0 0 6px; font: 600 20px/1 var(--display); display: flex; align-items: center; gap: 8px; }
 #skillwin .sw-slot h3 kbd { background: var(--oro); }
 #skillwin .sw-slot ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-#skillwin .sw-slot.ult { margin: 10px 18px 0; } #skillwin .sw-slot.ult ul { display: grid; grid-template-columns: minmax(0, 1fr); }
+#skillwin .sw-slot.ult { margin: 10px 18px 0; } #skillwin .sw-slot.ult ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; }
 #skillwin .sw-sk { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; background: var(--pizarra-d); border-left: 4px solid rgba(239, 230, 208, .18); }
 #skillwin .sw-sk.eq { border-left-color: var(--c, var(--oro)); background: #16233a; }
 #skillwin .sw-slot.ult .sw-sk { border-left-color: var(--oro); }

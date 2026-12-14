@@ -29,7 +29,7 @@ export interface SkillDef {
   /** Solo presentación (y, para las definitivas épicas, su conjuro: ver epic.ts). slam: golpe contra el suelo en vez de tajo en remolino. */
   vfx?: SkillVfx;
 }
-export type SkillVfx = "slam" | "flame" | "tornado" | "wisp" | "ice" | "frost" | "thunder" | "chain" | "tension" | "water" | "wave"
+export type SkillVfx = "starfall" | "slam" | "flame" | "tornado" | "wisp" | "ice" | "frost" | "thunder" | "chain" | "tension" | "water" | "wave"
   | "purgatory" | "blizzard" | "ecatombe" | "deluge" | "creation";
 export type ClassId = "knight" | "barbarian" | "mage" | "rogue" | "ranger";
 // Pasiva: siempre activa, la aplica el servidor. Cada clase (y cada forma bendecida) tiene la suya.

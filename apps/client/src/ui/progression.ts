@@ -45,19 +45,19 @@ export function createSkillsWindow(onUp: (slot: number, opt: number) => void, on
   const card = (look: LookSel, inv: InvState, slot: number, opt: number) => {
     const st = inv.skills ?? START_SKILLS(), base = skillOptions(look, slot)[opt]!, key = skillKey(slot, opt), rank = st.ranks[key] ?? 0;
     const max = maxRankOf(slot), why = canRankUp(look, inv.level, st, slot, opt), ult = slot === SKILL_SLOTS - 1;
-    const equipped = ult ? rank > 0 : (st.pick[slot] ?? 0) === opt && rank > 0, locked = rank === 0 && !!base.req && inv.level < base.req;
+    const several = skillOptions(look, slot).length > 1, equipped = (st.pick[slot] ?? 0) === opt && rank > 0 || (ult && !several && rank > 0), locked = rank === 0 && !!base.req && inv.level < base.req;
     const pips = Array.from({ length: max }, (_, k) => `<i class="${k < rank ? "on" : ""}"></i>`).join("");
     const sk = rankedSkill(base, Math.max(1, rank));
     const next = rank >= max ? "Rango máximo." : locked ? `Se desbloquea a nivel ${base.req}.` : rank === 0 ? "Cuesta 1 punto aprenderla." : `Siguiente: ${nextRankText(base, rank)}`;
     const elm = ELEMENTS[elementOf(base)];
     return `<li class="sw-sk${equipped ? " eq" : ""}${rank === 0 ? " off" : ""}${locked ? " locked" : ""}" style="--e:${elementCss(base)}">
-      <div class="hd"><span class="ic">${skillIcon(base.kind)}</span><b>${base.name}</b>${equipped && !ult ? '<small class="tag">equipada</small>' : ""}</div>
+      <div class="hd"><span class="ic">${skillIcon(base.kind)}</span><b>${base.name}</b>${equipped && (!ult || several) ? '<small class="tag">equipada</small>' : ""}</div>
       <span class="elt" title="${elm.desc}">${elm.name}${elementOf(base) === "physical" || base.mult === undefined ? "" : ` · ${elm.desc}`}</span>
       <span class="ds">${base.desc}</span>
       ${rank ? `<em>${stats(sk)}</em>` : ""}
       <small class="nx">${next}</small>
       <div class="rk"><span class="pips">${pips}</span>
-        ${!ult && rank > 0 && !equipped ? `<button type="button" class="pick" data-pick="${slot}:${opt}">Equipar</button>` : ""}
+        ${rank > 0 && !equipped ? `<button type="button" class="pick" data-pick="${slot}:${opt}">Equipar</button>` : ""}
         <button type="button" data-up="${slot}:${opt}" ${why ? "disabled" : ""} title="${why ?? ""}">${rank === 0 ? (locked ? `Nivel ${base.req}` : "Aprender") : "Mejorar"}</button></div>
     </li>`;
   };
@@ -77,7 +77,7 @@ export function createSkillsWindow(onUp: (slot: number, opt: number) => void, on
       const prevLv = CLASS_RANK_LEVELS[cr]!, prog = nextLv ? (level - prevLv) / (nextLv - prevLv) : 1;
       const passive = passiveOf(look), color = hex(lookColor(look));
       const slots = [0, 1, 2].map(s => `<section class="sw-slot"><h3><kbd>${s + 1}</kbd> ${SLOT_NAMES[s]}</h3><ul>${skillOptions(look, s).map((_, o) => card(look, inv, s, o)).join("")}</ul></section>`).join("");
-      const ult = skillOptions(look, SKILL_SLOTS - 1).length ? `<section class="sw-slot ult"><h3><kbd>4</kbd> Definitiva</h3><ul>${card(look, inv, SKILL_SLOTS - 1, 0)}</ul></section>` : "";
+      const ult = skillOptions(look, SKILL_SLOTS - 1).length ? `<section class="sw-slot ult"><h3><kbd>4</kbd> Definitiva</h3><ul>${skillOptions(look, SKILL_SLOTS - 1).map((_, o) => card(look, inv, SKILL_SLOTS - 1, o)).join("")}</ul></section>` : "";
       el.innerHTML = `
         <div class="sw-win" style="--c:${color}">
           <header><div><small>${c.name}</small><h2 id="skillwin-h">${titles[cr]}</h2></div>

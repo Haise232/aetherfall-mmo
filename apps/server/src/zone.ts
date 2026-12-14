@@ -245,7 +245,7 @@ export class Zone {
   /** Eventos del mundo activos: id -> fecha de fin (ms). */
   private worldEvents = new Map<WorldEventId, number>();
   /** Campos que deja una definitiva (la Era de hielo): dañan y ralentizan a los enemigos dentro mientras duran. */
-  private fields: { owner: number; x: number; z: number; r: number; left: number; t: number; every: number; mult: number; el?: ElementId }[] = [];
+  private fields: { owner: number; x: number; z: number; r: number; left: number; t: number; every: number; mult: number; el?: ElementId; slow?: boolean }[] = [];
   private wolfMoonIds: number[] = [];
   private eventOn = (id: WorldEventId) => (this.worldEvents.get(id) ?? 0) > Date.now();
   private worldMsg = (): ServerMsg => ({ t: "world", events: [...this.worldEvents].map(([id, until]) => ({ id, until })) });
@@ -639,13 +639,13 @@ export class Zone {
       }
       case "skillUp": {
         if (!p.persistent) return;
-        const slot = Number(msg.slot), opt = slot === SKILL_SLOTS - 1 ? 0 : Number(msg.opt);
+        const slot = Number(msg.slot), opt = Number(msg.opt ?? 0);
         const why = canRankUp(p.look, p.level, p.skills, slot, opt);
         if (why) { this.note(p, why); this.sendInv(p); return; }
         const key = skillKey(slot, opt), rank = (p.skills.ranks[key] ?? 0) + 1;
         p.skills.ranks[key] = rank;
         const sk = skillOptions(p.look, slot)[opt];
-        if (rank === 1 && slot < SKILL_SLOTS - 1) { p.skills.pick[slot] = opt; p.skillCd[slot] = Math.max(p.skillCd[slot]!, 2); } // la recién aprendida se equipa
+        if (rank === 1) { p.skills.pick[slot] = opt; p.skillCd[slot] = Math.max(p.skillCd[slot]!, 2); } // la recién aprendida se equipa
         this.note(p, rank === 1 ? `Has aprendido ${sk?.name ?? "una habilidad"}.` : `${sk?.name ?? "Habilidad"}: rango ${rank}.`);
         this.sendInv(p); this.save(p);
         break;
@@ -653,7 +653,7 @@ export class Zone {
       case "skillPick": {
         if (!p.persistent) return;
         const slot = Number(msg.slot), opt = Number(msg.opt);
-        if (!Number.isInteger(slot) || slot < 0 || slot >= SKILL_SLOTS - 1 || !Number.isInteger(opt) || !skillOptions(p.look, slot)[opt]) return;
+        if (!Number.isInteger(slot) || slot < 0 || slot >= SKILL_SLOTS || !Number.isInteger(opt) || !skillOptions(p.look, slot)[opt]) return;
         if ((p.skills.ranks[skillKey(slot, opt)] ?? 0) < 1) { this.note(p, "Primero tienes que aprender esa habilidad."); return; }
         if (p.skills.pick[slot] !== opt) { p.skills.pick[slot] = opt; p.skillCd[slot] = Math.max(p.skillCd[slot]!, 2); } // cambiar en pleno combate tiene un pequeño coste
         this.sendInv(p); this.save(p);
@@ -890,7 +890,7 @@ export class Zone {
       if (pull) for (const t of this.ents.values()) if (t.kind === "mob" && this.hostile(p, t) && dist(p.x, p.z, t.x, t.z) <= pull) { t.pull = { x: p.x, z: p.z, left: epicOf(sk)?.pullSec ?? 2 }; this.cancelTele(t); }
       for (const t of [...this.ents.values()]) if (this.hostile(p, t) && dist(p.x, p.z, t.x, t.z) <= r) this.damage(p, t, sk.mult, sk.stun, true, false, { el });
       const fd = epicOf(sk)?.field;
-      if (fd) this.fields.push({ owner: p.id, x: p.x, z: p.z, r, left: fd.sec, t: fd.every, every: fd.every, mult: fd.mult, el });
+      if (fd) this.fields.push({ owner: p.id, x: p.x, z: p.z, r, left: fd.sec, t: fd.every, every: fd.every, mult: fd.mult, el, slow: fd.slow });
       this.fellTrees(p.x, p.z, sk);
       heal();
       return null;
@@ -1399,7 +1399,7 @@ export class Zone {
       f.t += f.every;
       for (const t of [...this.ents.values()]) {
         if (t.dead || !this.hostile(p, t) || dist(f.x, f.z, t.x, t.z) > f.r) continue;
-        if ((f.el === "frost" || f.el === "water") && t.kind === "mob") t.slow = Math.max(t.slow, f.every + SLOW.dur * 0.5);
+        if ((f.slow || f.el === "frost" || f.el === "water") && t.kind === "mob") t.slow = Math.max(t.slow, f.every + SLOW.dur * 0.5);
         this.damage(p, t, 1, 0, true, false, { el: f.el, dot: Math.max(1, Math.round(p.dmg * f.mult) - t.defense) });
       }
     }

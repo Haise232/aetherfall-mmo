@@ -74,24 +74,33 @@ export const ALT_SKILLS: Record<ClassId, [AltSkill[], AltSkill[], AltSkill[]]> =
   ],
 };
 
-/** Clave de una habilidad: "s{casilla}o{opción}" para las casillas 1–3 y "u" para la definitiva. */
-export const skillKey = (slot: number, opt: number) => (slot === SKILL_SLOTS - 1 ? "u" : `s${slot}o${opt}`);
-/** Opciones de una casilla (0..2): la de la clase o forma bendecida y sus alternativas. La definitiva (3) tiene una sola. */
+/** Definitivas alternativas de algunas formas (se eligen en la casilla 4 como las demás). Claves "u1", "u2"…: no reordenar. */
+export const ALT_ULTIMATES: Record<string, SkillDef[]> = {
+  "Mago de la Luz": [
+    { name: "El Juicio de las Estrellas", desc: "Abres un portal estelar: caen siete estrellas fugaces que dejan una constelación de luz en el suelo. Los enemigos quedan atados a sus líneas: aturdidos, ralentizados y quemados por la luz mientras dura.", cd: 45, kind: "aoe", radius: 9, mult: 2.6, stun: 3, anim: "Spellcast_Long", element: "light", vfx: "starfall" },
+  ],
+};
+/** Clave de una habilidad: "s{casilla}o{opción}" para las casillas 1–3 y "u" (o "u1", "u2"… las alternativas) para la definitiva. */
+export const skillKey = (slot: number, opt: number) => (slot === SKILL_SLOTS - 1 ? (opt ? `u${opt}` : "u") : `s${slot}o${opt}`);
+/** Opciones de una casilla (0..2): la de la clase o forma bendecida y sus alternativas. La definitiva (3): la suya y las de ALT_ULTIMATES. */
 export function skillOptions(look: LookSel | undefined, slot: number): (SkillDef & { req?: number })[] {
   if (!look) return [];
   const st = styleOf(look), c = classOf(look[0]);
-  if (slot === SKILL_SLOTS - 1) { const u = (st?.title && ULTIMATES[st.title]) || ULTIMATES[look[0]]; return u ? [{ ...u, req: ULT_LEVEL }] : []; }
+  if (slot === SKILL_SLOTS - 1) {
+    const u = (st?.title && ULTIMATES[st.title]) || ULTIMATES[look[0]];
+    return u ? [u, ...((st?.title && ALT_ULTIMATES[st.title]) || [])].map(s => ({ ...s, req: ULT_LEVEL })) : [];
+  }
   const base = (st?.skills ?? c?.skills)?.[slot];
   return base ? [base, ...(ALT_SKILLS[look[0]]?.[slot] ?? [])] : [];
 }
 /** Estado de habilidades del personaje: rango de cada habilidad aprendida y opción elegida en cada casilla 1–3. */
 export interface SkillState { ranks: Record<string, number>; pick: number[] }
-export const START_SKILLS = (): SkillState => ({ ranks: { s0o0: 1, s1o0: 1, s2o0: 1 }, pick: [0, 0, 0] });
+export const START_SKILLS = (): SkillState => ({ ranks: { s0o0: 1, s1o0: 1, s2o0: 1 }, pick: [0, 0, 0, 0] });
 /** Las cuatro habilidades equipadas (con su rango aplicado) y su rango; rango 0 = sin aprender. */
 export function equippedSkills(look: LookSel | undefined, st: SkillState): { sk: SkillDef; rank: number; key: string }[] {
   const out: { sk: SkillDef; rank: number; key: string }[] = [];
   for (let slot = 0; slot < SKILL_SLOTS; slot++) {
-    const opt = slot === SKILL_SLOTS - 1 ? 0 : st.pick[slot] ?? 0, base = skillOptions(look, slot)[opt];
+    const opts = skillOptions(look, slot), want = st.pick[slot] ?? 0, opt = opts[want] ? want : 0, base = opts[opt]; // (otra forma puede no tener esa opción)
     if (!base) continue;
     const key = skillKey(slot, opt), rank = st.ranks[key] ?? 0;
     out[slot] = { sk: rankedSkill(base, rank), rank, key };
@@ -100,7 +109,7 @@ export function equippedSkills(look: LookSel | undefined, st: SkillState): { sk:
 }
 /** Habilidad por su clave (para animar y dibujar lo que lanza otro jugador). */
 export function skillByKey(look: LookSel | undefined, key: string): SkillDef | undefined {
-  if (key === "u") return skillOptions(look, SKILL_SLOTS - 1)[0];
+  const u = /^u(\d?)$/.exec(key); if (u) return skillOptions(look, SKILL_SLOTS - 1)[Number(u[1] || 0)];
   const m = /^s(\d)o(\d)$/.exec(key); return m ? skillOptions(look, Number(m[1]))[Number(m[2])] : undefined;
 }
 
@@ -119,7 +128,7 @@ export function rankedSkill(sk: SkillDef, rank: number): SkillDef {
 }
 /** Rango máximo según la casilla (la definitiva tiene menos). */
 export const maxRankOf = (slot: number) => (slot === SKILL_SLOTS - 1 ? ULT_MAX_RANK : MAX_RANK);
-const slotOfKey = (key: string) => (key === "u" ? SKILL_SLOTS - 1 : Number(key[1]));
+const slotOfKey = (key: string) => (key[0] === "u" ? SKILL_SLOTS - 1 : Number(key[1]));
 /** Puntos ganados hasta un nivel (uno por nivel a partir del 2). */
 export const pointsEarned = (level: number) => Math.max(0, level - 1);
 /** Puntos gastados: cada rango cuesta uno, salvo el primero de las tres habilidades iniciales (gratis). */
@@ -143,10 +152,10 @@ export function validSkills(raw: unknown, level: number): SkillState {
   } else if (raw && typeof raw === "object" && !Array.isArray(raw)) {
     const o = raw as { ranks?: unknown; pick?: unknown };
     if (o.ranks && typeof o.ranks === "object") for (const [k, v] of Object.entries(o.ranks as Record<string, unknown>)) {
-      if (!/^(s[0-2]o[0-2]|u)$/.test(k) || !Number.isInteger(v)) continue;
+      if (!/^(s[0-2]o[0-2]|u\d?)$/.test(k) || !Number.isInteger(v)) continue;
       const r = Math.max(0, Math.min(maxRankOf(slotOfKey(k)), v as number)); if (r > 0) st.ranks[k] = r;
     }
-    if (Array.isArray(o.pick)) o.pick.slice(0, 3).forEach((p, i) => { if (Number.isInteger(p) && (st.ranks[skillKey(i, p as number)] ?? 0) > 0) st.pick[i] = p as number; });
+    if (Array.isArray(o.pick)) o.pick.slice(0, SKILL_SLOTS).forEach((p, i) => { if (Number.isInteger(p) && (st.ranks[skillKey(i, p as number)] ?? 0) > 0) st.pick[i] = p as number; });
   }
   for (const k of ["s0o0", "s1o0", "s2o0"]) st.ranks[k] = Math.max(1, st.ranks[k] ?? 1);
   return freePoints(level, st) < 0 ? START_SKILLS() : st;
@@ -188,7 +197,7 @@ export const ADMIN_LEVEL = 50, ADMIN_JOB_LEVEL = 50, ADMIN_COINS = 1_000_000;
 /** Formas por las que pasa un administrador con Ñ: cada clase (estilo 0) y cada forma con título propio (bendecidas y escuelas). */
 export const ADMIN_FORMS: [ClassId, number][] = CLASSES.flatMap(c => [[c.id, 0] as [ClassId, number], ...c.styles.flatMap((s, i) => (s.title ? [[c.id, i] as [ClassId, number]] : []))]);
 /** Todas las habilidades de un aspecto a su rango máximo, conservando qué opción está elegida en cada casilla. */
-export function maxedSkills(look: LookSel | undefined, pick: number[] = [0, 0, 0]): SkillState {
+export function maxedSkills(look: LookSel | undefined, pick: number[] = [0, 0, 0, 0]): SkillState {
   const st: SkillState = { ranks: {}, pick: [...pick] };
   for (let slot = 0; slot < SKILL_SLOTS; slot++) skillOptions(look, slot).forEach((_, opt) => { st.ranks[skillKey(slot, opt)] = maxRankOf(slot); });
   return st;

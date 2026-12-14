@@ -6,7 +6,7 @@ import { DODGE, dodgeStep } from "@mmorpg/shared";
 import { MARKET_RANGE, TICK_MS, clampFlyY, clampXZ, fmtCoins, mergeEntity, undergroundAt } from "@mmorpg/shared";
 import { BOAT_BOW, BOAT_BEAM, SHOPS, SHOP_RANGE, ISLES_REGION_X, boatFits, gateOf, isBoat, type BoatId } from "@mmorpg/shared";
 import { GATHER, GATHER_NODES, RARITIES, gatherOfJob, gatherTime, hasRhythm, rarityOf, type GatherKind } from "@mmorpg/shared";
-import { START_SKILLS, equippedSkills, freePoints, rankedSkill, skillByKey, BUFFS, castTime, epicKey, ULTIMATES } from "@mmorpg/shared";
+import { START_SKILLS, equippedSkills, freePoints, rankedSkill, skillByKey, BUFFS, castTime, epicKey, ULTIMATES, ALT_ULTIMATES } from "@mmorpg/shared";
 import type { CharSummary } from "@mmorpg/shared";
 import { DISTRICTS, SEATS, SEAT_RANGE, TOWNSFOLK_SEATS, districtAt, type DistrictId } from "@mmorpg/shared";
 import { createGatherNodes } from "./world/nodes";
@@ -1809,7 +1809,7 @@ if (new URLSearchParams(location.search).has("debug")) {
   };
   // __epic("divine_sword" | "ecatombe" | "yggdrasil" | ..., segundos): conjuro y golpe de una definitiva épica sin servidor
   (window as unknown as { __epic: unknown }).__epic = (key: string, dur = 5, ax = 0, az = 12) => {
-    const sk = Object.values(ULTIMATES).find(u => epicKey(u) === key); if (!sk) return "no existe";
+    const sk = [...Object.values(ULTIMATES), ...Object.values(ALT_ULTIMATES).flat()].find(u => epicKey(u) === key); if (!sk) return "no existe";
     const me = views.get(myId); if (!me) return "sin personaje";
     const x = pred.x, z = pred.z;
     epic.chant(myId, sk, dur, x, z, me.rot.rotation.y, [x + ax, z + az]);
@@ -1817,7 +1817,7 @@ if (new URLSearchParams(location.search).has("debug")) {
     return sk.name;
   };
   // en máquinas lentas (dt limitado a 0,1 s): suelta a mano y adelanta la escena `sec` segundos
-  (window as unknown as { __epicRelease: unknown }).__epicRelease = (key: string) => { const sk = Object.values(ULTIMATES).find(u => epicKey(u) === key); if (sk) epic.release(myId, sk, new THREE.Vector3(pred.x, 0, pred.z)); };
+  (window as unknown as { __epicRelease: unknown }).__epicRelease = (key: string) => { const sk = [...Object.values(ULTIMATES), ...Object.values(ALT_ULTIMATES).flat()].find(u => epicKey(u) === key); if (sk) epic.release(myId, sk, new THREE.Vector3(pred.x, 0, pred.z)); };
   (window as unknown as { __epicStep: unknown }).__epicStep = (sec: number) => { for (let t = 0; t < sec; t += 0.05) { epic.update(0.05); epic.camera(0.05); } };
   (window as unknown as { __cam: unknown }).__cam = (rel: number, pitch: number, dist: number) => { cam.yaw = (views.get(myId)?.heading ?? 0) + rel; cam.pitch = pitch; cam.dist = dist; };
   /** Prueba visual del cambio de forma del administrador (Ñ): fuerza su anuncio sin esperarlo del snapshot. */

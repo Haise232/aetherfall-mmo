@@ -5,7 +5,7 @@
 import type { SkillDef } from "./classes";
 
 /** Clave de cada definitiva épica (la escena que se dibuja). */
-export type EpicKey = "purgatory" | "ecatombe" | "blizzard" | "deluge" | "divine_sword" | "yggdrasil" | "creation" | "tornado";
+export type EpicKey = "purgatory" | "ecatombe" | "blizzard" | "deluge" | "divine_sword" | "yggdrasil" | "creation" | "tornado" | "starfall";
 /** Clima que deja el hechizo en todo el mapa durante `weatherSec` s (solo visual). */
 export type WeatherKind = "sun" | "storm" | "snow" | "rain" | "clear";
 
@@ -29,7 +29,7 @@ export interface EpicDef {
   pull?: number; pullSec?: number;
   shout?: string; // grito al lanzarla (sin conjuro)
   /** Campo que se queda tras el golpe: cada `every` s daña (×`mult` del daño del lanzador) y ralentiza a los enemigos dentro del radio, durante `sec` s. */
-  field?: { sec: number; every: number; mult: number };
+  field?: { sec: number; every: number; mult: number; slow?: boolean };
 }
 
 export const EPICS: Record<EpicKey, EpicDef> = {
@@ -107,6 +107,16 @@ export const EPICS: Record<EpicKey, EpicDef> = {
       "…tócanos una vez más y devuélvenos el aliento de la vida…",
       "¡Que se haga la luz!",
       "¡¡LA CREACIÓN!!",
+    ],
+  },
+  starfall: {
+    cast: 4, radius: 26, field: { sec: 15, every: 1, mult: 0.35, slow: true },
+    chant: [
+      "Estrellas que veláis desde el principio del mundo…",
+      "…abrid vuestra puerta y escuchad mi voz…",
+      "…que vuestra luz juzgue a quien camina en la sombra…",
+      "¡Descended!",
+      "¡¡EL JUICIO DE LAS ESTRELLAS!!",
     ],
   },
   tornado: { pull: 14, pullSec: 2.6, shout: "¡Llamas, girad y devoradlo todo! ¡Torbellino de fuego!" },
