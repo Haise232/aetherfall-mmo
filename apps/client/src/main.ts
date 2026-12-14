@@ -1285,6 +1285,7 @@ const spellFx = createSpellFx(scene, camera); // efectos de las habilidades por 
 // Definitivas épicas: conjuro con recitado, cámara de cine, el golpe de cada una y el clima que dejan (world/epic.ts)
 const screenFlash = createFlash();
 const weather = createWeather(scene, a => screenFlash.flash(a));
+const dbgChars: Character[] = []; // personajes de muestra de ?debug (__char)
 const epic = createEpic({
   scene, camera, weather, sky,
   actor(id) {
@@ -1783,6 +1784,10 @@ if (new URLSearchParams(location.search).has("debug")) {
   (window as unknown as { __scene: unknown }).__scene = scene;
   (window as unknown as { __envFx: unknown }).__envFx = envFx; // probar agujeros y marcas sin lanzar la habilidad
   (window as unknown as { __grass: unknown }).__grass = grass;
+  // __char(clase, estilo, dx, dz): un personaje de muestra junto al tuyo (comparar aspectos sin entrar con cada uno)
+  (window as unknown as { __char: unknown }).__char = (cls: string, style = 0, dx = 0, dz = 2) => {
+    const c = new Character(playerLook([cls as LookSel[0], style, 0])); c.group.position.set(pred.x + dx, 0, pred.z + dz); scene.add(c.group); dbgChars.push(c); return c;
+  };
   // __epic("divine_sword" | "ecatombe" | "yggdrasil" | ..., segundos): conjuro y golpe de una definitiva épica sin servidor
   (window as unknown as { __epic: unknown }).__epic = (key: string, dur = 5, ax = 0, az = 12) => {
     const sk = Object.values(ULTIMATES).find(u => epicKey(u) === key); if (!sk) return "no existe";
@@ -2015,6 +2020,7 @@ function frame() {
   camera.position.set(camTarget.x - Math.sin(yaw) * cp * dist, Math.max(0.6, camTarget.y + Math.sin(pitch) * dist), camTarget.z - Math.cos(yaw) * cp * dist);
   camera.lookAt(camTarget);
   epic.update(dt);
+  for (const c of dbgChars) c.update(dt, 0);
   epic.camera(dt); // plano de cine mientras conjuras tu definitiva
   dragonSound.listener(camera.position.x, camera.position.y, camera.position.z, yaw);
 

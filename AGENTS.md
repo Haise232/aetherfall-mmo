@@ -103,6 +103,11 @@ Luego abre `http://localhost:8787`.
 - Cliente: ventana `ui/progression.ts` (K), barra `ui/skills.ts` (rangos, definitiva bloqueada) y barra superior `ui/topbar.ts` (I, K con los puntos sin gastar, M).
 - Sonido ambiente: `world/ambience.ts` (agua, pájaros, grillos, viento, hojas; WebAudio sintetizado; `renderTest` para medir con OfflineAudioContext).
 
+### Aspecto de los magos
+- `Mage.glb` es el Mago de KayKit Adventurers 2.0 (cara de la ilustración del pack) con los clips compartidos y bastón, varita y libro (`tools/assets/build-mage.mjs`). El bastón va girado para quedar de pie en reposo (en el `handslot` de la mano, «arriba» es −X).
+- Escuelas: cada una con su `palette` (túnica, ribetes, sombrero y gemas; sin `tint`, que teñía también la cara) y su arma en `unarmed` (fuego, hielo y agua: bastón; rayo: varita y libro). `playerLook` pone `focus` = elemento de la escuela y `Character.syncFocus` cuelga en la punta del arma el foco de `models/magicFocus.ts` (llama, cristal con esquirlas, arcos eléctricos, orbe de agua con anillo).
+- `?debug`: `__char(clase, estilo, dx, dz)` pone un personaje de muestra junto al tuyo (para comparar aspectos). Ojo: el servidor guarda en memoria lo que sirve de `dist`; si cambias un .glb (mismo nombre), reinícialo antes de probar.
+
 ### Pasivas y monturas
 - `passive` (`PassiveDef`) y `mount` (`MountId`) en cada clase; las formas bendecidas pueden sobrescribirlos en su estilo. Usa `passiveOf(look)` y `mountOf(look)`.
 - Las pasivas las aplica el servidor (`damage`, `step`, enfriamientos en `skill`); el cliente replica velocidad y enfriamiento para la predicción y la barra.

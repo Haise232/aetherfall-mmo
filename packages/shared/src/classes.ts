@@ -155,7 +155,8 @@ export const CLASSES: ClassDef[] = [
       },
       // ---- escuelas elementales (después de la forma bendecida: los índices guardados no cambian) ----
       {
-        name: "Escuela de Fuego", title: "Mago de Fuego", kind: "Mage", element: "fire", desc: "Escuela de fuego: llamas que prenden, torbellinos y un purgatorio que arrasa.", show: ["Mage_Hat", "Mage_Cape"], color: 0xd95a2b, tint: 0xffd8c0,
+        name: "Escuela de Fuego", title: "Mago de Fuego", kind: "Mage", element: "fire", desc: "Escuela de fuego: llamas que prenden, torbellinos y un purgatorio que arrasa.", show: ["Mage_Hat", "Mage_Cape"], color: 0xd95a2b, unarmed: ["2H_Staff"],
+        palette: { 8: 0xa8231b, 9: 0xa8231b, 15: 0x2a1410, 10: 0xff7a1a, 17: 0xff7a1a, 5: 0xffb020, 24: 0xe8b23a, 18: 0xff5a10, 22: 0xffb347 }, // túnica carmesí, ribetes de brasa y oro
         passive: { name: "Pira viva", desc: "Tus hechizos se recargan un 20 % más rápido y tus llamas prenden: los enemigos pierden un 10 % del golpe por segundo durante 5 s.", cdMult: 0.8, burn: 0.1, burnSec: 5 },
         skills: [
           { name: "Lanzar llama", desc: "Lanzas una lengua de fuego que golpea desde lejos y prende al objetivo.", cd: 5, kind: "strike", range: 13, mult: 1.7, anim: "Spellcast_Shoot", element: "fire", vfx: "flame" },
@@ -164,7 +165,8 @@ export const CLASSES: ClassDef[] = [
         ],
       },
       {
-        name: "Escuela de Hielo", title: "Mago de Hielo", kind: "Mage", element: "frost", desc: "Escuela de escarcha: hielo que congela, frena y protege.", show: ["Mage_Hat", "Mage_Cape"], color: 0x6fb7e8, tint: 0xcfe8ff,
+        name: "Escuela de Hielo", title: "Mago de Hielo", kind: "Mage", element: "frost", desc: "Escuela de escarcha: hielo que congela, frena y protege.", show: ["Mage_Hat", "Mage_Cape"], color: 0x6fb7e8, unarmed: ["2H_Staff"],
+        palette: { 8: 0xa9d8f5, 9: 0xa9d8f5, 15: 0x2b4a6e, 10: 0xf4fbff, 17: 0xf4fbff, 5: 0xc6d6e6, 24: 0xd8e6f2, 18: 0x8fe6ff, 22: 0xd9f6ff }, // escarcha: azul pálido, blanco y plata
         passive: { name: "Sangre helada", desc: "Tus hechizos se recargan un 25 % más rápido.", cdMult: 0.75 },
         skills: [
           { name: "Lanza de hielo", desc: "Una lanza de hielo atraviesa al objetivo desde muy lejos y lo congela un instante.", cd: 6, kind: "strike", range: 14, mult: 1.7, stun: 1.4, anim: "Spellcast_Shoot", element: "frost", vfx: "ice" },
@@ -173,7 +175,8 @@ export const CLASSES: ClassDef[] = [
         ],
       },
       {
-        name: "Escuela de Rayo", title: "Mago de Rayo", kind: "Mage", element: "lightning", desc: "Escuela de tormenta: rayos rectos, rebotes eléctricos y una ecatombe desde las nubes.", show: ["Mage_Hat", "Mage_Cape"], color: 0xd9c65a, tint: 0xfff6c8,
+        name: "Escuela de Rayo", title: "Mago de Rayo", kind: "Mage", element: "lightning", desc: "Escuela de tormenta: rayos rectos, rebotes eléctricos y una ecatombe desde las nubes.", show: ["Mage_Hat", "Mage_Cape"], color: 0xd9c65a, unarmed: ["1H_Wand", "Spellbook"],
+        palette: { 8: 0x262b48, 9: 0x262b48, 15: 0x12142a, 10: 0xf2d43a, 17: 0xf2d43a, 5: 0xfff07a, 24: 0xffe14d, 18: 0xbfe0ff, 22: 0xfff6a0 }, // tormenta: azul noche con rayos amarillos
         passive: { name: "Pulso eléctrico", desc: "Tus hechizos se recargan un 30 % más rápido.", cdMult: 0.7 },
         skills: [
           { name: "Trueno", desc: "Lanzas un rayo recto que golpea al objetivo desde lejos.", cd: 5, kind: "strike", range: 14, mult: 1.8, chain: 0, anim: "Spellcast_Shoot", element: "lightning", vfx: "thunder" },
@@ -182,7 +185,8 @@ export const CLASSES: ClassDef[] = [
         ],
       },
       {
-        name: "Escuela de Agua", title: "Mago de Agua", kind: "Mage", element: "water", desc: "Escuela de las olas: chorros, mareas y bendiciones que curan.", show: ["Mage_Hat", "Mage_Cape"], color: 0x3c8fc4, tint: 0xcfefff,
+        name: "Escuela de Agua", title: "Mago de Agua", kind: "Mage", element: "water", desc: "Escuela de las olas: chorros, mareas y bendiciones que curan.", show: ["Mage_Hat", "Mage_Cape"], color: 0x3c8fc4, unarmed: ["2H_Staff"],
+        palette: { 8: 0x1d8a8c, 9: 0x1d8a8c, 15: 0x123f5c, 10: 0x6fe3d6, 17: 0x6fe3d6, 5: 0xeef6f2, 24: 0xc9e8e0, 18: 0x3cc8ff, 22: 0x9ff0ff }, // mar: turquesa, espuma y perla
         passive: { name: "Marea viva", desc: "Tus hechizos se recargan un 25 % más rápido.", cdMult: 0.75 },
         skills: [
           { name: "Chorro de agua", desc: "Un chorro a presión golpea desde lejos y desestabiliza al objetivo.", cd: 6, kind: "strike", range: 13, mult: 1.6, stun: 0.6, anim: "Spellcast_Shoot", element: "water", vfx: "water" },

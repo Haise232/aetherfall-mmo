@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { buildFocus, weaponTip, type Focus, type FocusElement } from "./magicFocus";
 import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import { CLASSES, TONES, classOf, type GatherKind, type LookSel } from "@mmorpg/shared";
@@ -84,6 +85,8 @@ export interface Look {
   palette?: Record<number, number>;
   /** Adornos de luz: halo y orbes (mago de la luz) o halo y alas (paladín). */
   aura?: "light" | "paladin";
+  /** Foco elemental en la punta del bastón o la varita (magos de escuela). */
+  focus?: FocusElement;
 }
 
 // ---- adornos de luz de las formas bendecidas ----
@@ -118,6 +121,7 @@ function buildAura(kind: "light" | "paladin"): Aura {
   } else for (let i = 0; i < 3; i++) { const o = new THREE.Group(); o.add(new THREE.Mesh(orbGeo, ORB_MAT), new THREE.Mesh(orbGlowGeo, ORB_GLOW)); root.add(o); orbs.push(o); }
   return { root, halo, wings, orbs, t: Math.random() * 10 };
 }
+const FOCUS_UP = new THREE.Vector3(0, 1, 0);
 const auraV = new THREE.Vector3(), HALO_Y = 1.26, WING_Y = 0.05, WING_Z = -0.42;
 
 /** Animaciones de cada postura: bajar, reposo y levantarse. */
@@ -171,6 +175,7 @@ export class Character {
   private pose: "chair" | "floor" | "lie" | null = null;
   private mats: THREE.MeshStandardMaterial[] = [];
   private aura?: Aura;
+  private focus?: Focus;
   private headBone?: THREE.Object3D;
   private chestBone?: THREE.Object3D;
   // faenas de oficio: herramienta en la mano (oculta el arma) y animación por código encima del mezclador
@@ -200,7 +205,7 @@ export class Character {
 
   /** Cambia modelo y accesorios (p. ej. al equipar una armadura). */
   setLook(look: Look) {
-    const key = look.kind + "|" + look.show.join(",") + "|" + (look.tint ?? "") + "|" + (look.glow ?? "") + "|" + (look.aura ?? "") + "|" + JSON.stringify(look.palette ?? "");
+    const key = look.kind + "|" + look.show.join(",") + "|" + (look.tint ?? "") + "|" + (look.glow ?? "") + "|" + (look.aura ?? "") + "|" + (look.focus ?? "") + "|" + JSON.stringify(look.palette ?? "");
     if (key === this.lookKey) return;
     const kindChanged = !this.model || look.kind !== this.look.kind || look.tint !== this.look.tint || look.glow !== this.look.glow || look.aura !== this.look.aura || look.palette !== this.look.palette;
     this.lookKey = key; this.look = look;
@@ -263,6 +268,20 @@ export class Character {
     if (this.pendingAttack) { this.pendingAttack = false; this.attack(); }
   }
 
+  /** Pone el foco elemental en la punta del arma mágica visible (o lo quita). Cuelga de su malla: se oculta con ella. */
+  private syncFocus() {
+    const model = this.model, el = this.look.focus;
+    this.focus?.dispose(); this.focus = undefined;
+    if (!model || !el) return;
+    const slot = model.getObjectByName("handslotr");
+    const weapon = slot?.children.find(o => /Staff|Wand/.test((o.userData.acc as string | undefined) ?? o.name) && this.look.show.includes((o.userData.acc as string | undefined) ?? o.name));
+    let mesh: THREE.Mesh | undefined; weapon?.traverse(o => { if (!mesh && (o as THREE.Mesh).isMesh) mesh = o as THREE.Mesh; });
+    if (!mesh) { if (!weapon && this.look.show.some(n => /Staff|Wand/.test(n))) setTimeout(() => { if (this.model === model) this.syncFocus(); }, 300); return; } // prestada: aún cargando
+    const { tip, dir, len } = weaponTip(mesh), f = buildFocus(el, len * (/Wand/.test(weapon!.name) ? 0.09 : 0.075));
+    f.root.position.copy(tip); f.root.quaternion.setFromUnitVectors(FOCUS_UP, dir);
+    mesh.add(f.root); this.focus = f;
+  }
+
   private applyAccessories() {
     const model = this.model; if (!model) return;
     const want = new Set(this.look.show), have = new Set<string>();
@@ -292,6 +311,7 @@ export class Character {
       });
     }
     this.attachTools();
+    this.syncFocus();
   }
 
   /** Herramienta del oficio en la mano mientras dura la faena (null: se guarda y vuelve el arma). */
@@ -408,6 +428,7 @@ export class Character {
         m.emissiveIntensity = this.flashT > 0 ? base + this.flashT * 0.7 : base;
       }
     }
+    this.focus?.update(dt);
     const au = this.aura;
     if (au) {
       au.t += dt; au.root.visible = !this.dead;
@@ -668,5 +689,6 @@ export function playerLook(sel?: LookSel, weapon?: string): Look {
   if (weapon && cls.id === "knight") show.push(style.shield ?? "Round_Shield");
   const tone = TONES[sel?.[2] ?? 0]?.color;
   const tint = style.tint ?? (tone === undefined || tone === 0xffffff ? undefined : tone);
-  return { kind: style.kind, show, tint: style.palette ? undefined : tint, glow: style.glow, aura: style.aura, palette: style.palette };
+  const focus = style.element === "fire" || style.element === "frost" || style.element === "lightning" || style.element === "water" ? style.element : undefined;
+  return { kind: style.kind, show, tint: style.palette ? undefined : tint, glow: style.glow, aura: style.aura, palette: style.palette, focus };
 }
