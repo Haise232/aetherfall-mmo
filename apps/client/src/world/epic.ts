@@ -498,37 +498,80 @@ export function createEpic(d: EpicDeps) {
   /** Glaciar colosal en el centro, oleadas de picos de hielo hacia fuera y ventisca; al final, todo estalla en esquirlas. */
   const iceAge = (p: THREE.Vector3, radius: number) => {
     const c = v3(p.x, 0, p.z), g = new THREE.Group(); g.position.copy(c); root.add(g);
-    const im = iceMat();
-    d.flash(0.6); shakeAt(c, 0.9, radius * 3); impact(c, "frost", 7, true);
-    for (let i = 0; i < 7; i++) {
-      const s = new THREE.Mesh(spikeGeo, im); s.userData.shared = true;
-      const h = i === 0 ? 46 : rr(16, 30), w = i === 0 ? 7 : rr(3, 5), a = (TAU * i) / 6;
-      if (i) { s.position.set(Math.cos(a) * 6, 0, Math.sin(a) * 6); s.rotation.set(Math.sin(a) * 0.45, 0, -Math.cos(a) * 0.45); }
-      s.scale.set(w, 0.01, w); g.add(s);
-      run(0.35, k => { s.scale.y = Math.max(0.01, h * E.outBack(k)); });
+    const im = iceMat(), HOLD = EPICS.blizzard.field?.sec ?? 45; // el campo de hielo dura lo que el del servidor (daña y ralentiza) y luego se derrite
+    const spikes: THREE.Mesh[] = [];
+    const spike = (pos: THREE.Vector3, rot: THREE.Euler | null, h: number, w: number, dur: number, delay = 0) => {
+      const s = new THREE.Mesh(spikeGeo, im); s.userData.shared = true; s.position.copy(pos); if (rot) s.rotation.copy(rot); s.scale.set(w, 0.01, w); g.add(s);
+      spikes.push(s); run(dur, k => { s.scale.y = Math.max(0.01, h * E.outBack(k)); }, delay);
+    };
+    d.flash(0.7); shakeAt(c, 1, radius * 3); impact(c, "frost", 9, true);
+    // 1) la capa de hielo se extiende desde el centro, brillante y con grietas blancas
+    const sheetM = new THREE.MeshStandardMaterial({ color: 0xcfeeff, emissive: 0x3d8fd0, emissiveIntensity: 0.35, roughness: 0.06, metalness: 0.25, map: noise(5, 5), transparent: true, opacity: 0.82, depthWrite: false });
+    const sheet = new THREE.Mesh(new THREE.CircleGeometry(radius * 1.05, 64), sheetM); sheet.rotation.x = -Math.PI / 2; sheet.position.y = 0.07; sheet.scale.setScalar(0.02); sheet.renderOrder = 3; g.add(sheet);
+    run(0.9, k => { sheet.scale.setScalar(Math.max(0.02, E.outCubic(k))); });
+    const crackM = glowMat(0xf2fbff, 0.85);
+    for (let i = 0; i < 22; i++) {
+      const a = (TAU * i) / 22 + rnd(0.2), end = v3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(radius * rr(0.6, 1.02));
+      const pts = boltPts(v3(0, 0.09, 0), end.setY(0.09), 12, 2.2).map(q => q.setY(0.09));
+      const cm = new THREE.Mesh(polyTube(pts, rr(0.06, 0.16)), crackM); cm.scale.set(0.01, 1, 0.01); g.add(cm);
+      run(0.9, k => { const e = Math.max(0.01, E.outCubic(k)); cm.scale.set(e, 1, e); }, 0.05);
     }
-    for (let kk = 1; kk <= 5; kk++) {
-      const rk = (radius * kk) / 5, n = 6 + kk * 5;
-      after(0.12 + kk * 0.16, () => {
+    // 2) el glaciar del centro: un racimo de cristales colosales con un brillo dentro
+    spike(v3(), null, 62, 8.5, 0.45);
+    for (let i = 0; i < 11; i++) {
+      const a = (TAU * i) / 11 + rnd(0.2), r = rr(4, 9), tilt = rr(0.3, 0.6);
+      spike(v3(Math.cos(a) * r, 0, Math.sin(a) * r), new THREE.Euler(Math.sin(a) * tilt, 0, -Math.cos(a) * tilt), rr(18, 38), rr(2.8, 5), 0.4, rr(0, 0.15));
+    }
+    const coreM = glowMat(0x9fdcff, 0.3), core = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), coreM); core.position.y = 14; core.scale.set(6, 16, 6); g.add(core);
+    // 3) oleadas de picos hacia fuera
+    for (let kk = 1; kk <= 6; kk++) {
+      const rk = (radius * kk) / 6.4, n = 7 + kk * 5;
+      after(0.12 + kk * 0.15, () => {
         ringFx(c, rk, 0xbfe6ff, 0.5); shakeAt(c, 0.35, radius * 3);
         for (let i = 0; i < n; i++) {
-          const a = (TAU * i) / n + Math.random() * 0.2, pp = v3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(rk * rr(0.9, 1.05));
-          const s = new THREE.Mesh(spikeGeo, im); s.userData.shared = true; s.position.copy(pp).setY(-0.5); s.rotation.set(Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5);
-          const h = rr(4, 11) * (1.25 - kk * 0.08), w = rr(0.9, 1.8); s.scale.set(w, 0.01, w); g.add(s);
-          run(0.2, k => { s.scale.y = Math.max(0.01, h * E.outBack(k)); });
+          const a = (TAU * i) / n + Math.random() * 0.2, pp = v3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(rk * rr(0.9, 1.05)).setY(-0.5);
+          spike(pp, new THREE.Euler(Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5), rr(4, 12) * (1.3 - kk * 0.08), rr(0.9, 1.9), 0.2);
           if (i % 5 === 0) impact(c.clone().add(pp), "frost", 1.8, false);
         }
       });
     }
-    let wind = true;
-    run(6.5, (_k, dt) => {
-      if (!wind) return;
-      for (let i = 0; i < Math.round(dt * 160); i++) { const a = Math.random() * TAU, r = rr(2, radius), y = rr(0.5, 7); parts.s(c.x + Math.cos(a) * r, y, c.z + Math.sin(a) * r, -Math.sin(a) * 20 - Math.cos(a) * 2, rr(1, 3), Math.cos(a) * 20 - Math.sin(a) * 2, 0xffffff, rr(0.25, 0.6), 1.4, { drag: 0.6, alpha: 0.85 }); }
+    // 4) la corona: un anillo de témpanos altos inclinados hacia fuera en el borde
+    after(1.1, () => {
+      ringFx(c, radius * 1.05, 0xe6f6ff, 0.7); shakeAt(c, 0.5, radius * 3);
+      for (let i = 0; i < 44; i++) {
+        const a = (TAU * i) / 44 + rnd(0.05), pp = v3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(radius * rr(0.98, 1.06)).setY(-0.4), lean = rr(0.35, 0.6);
+        spike(pp, new THREE.Euler(Math.sin(a) * lean, 0, -Math.cos(a) * lean), rr(9, 18), rr(1.4, 2.6), 0.25, rr(0, 0.25));
+      }
     });
-    after(6.5, () => {
-      wind = false; sparks(c.clone().setY(2), "frost", 140, 12, 1.2); shakeAt(c, 0.4, radius * 3);
-      for (let i = 0; i < 60; i++) { const a = Math.random() * TAU, r = Math.random() * radius; parts.g(c.x + Math.cos(a) * r, rr(0.5, 6), c.z + Math.sin(a) * r, rnd(8), rr(2, 6), rnd(8), 0xe6f6ff, 0.3, 0.9, { grav: 12 }); }
-      fadeOut(g, 1.2, 0, [im]);
+    // 5) aurora boreal sobre el campo helado
+    const auroraM = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, uniforms: { uT: { value: 0 }, uA: { value: 0 } },
+      vertexShader: "varying vec2 vUv; uniform float uT; void main() { vUv = uv; vec3 p = position; p.z += sin(p.x * 0.05 + uT * 0.6) * 9.0 + sin(p.x * 0.11 - uT * 0.9) * 4.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }",
+      fragmentShader: "varying vec2 vUv; uniform float uT; uniform float uA; void main() { float b = pow(1.0 - vUv.y, 1.6) * smoothstep(0.0, 0.12, vUv.y); float rays = 0.55 + 0.45 * sin(vUv.x * 90.0 + uT * 1.7) * sin(vUv.x * 37.0 - uT); vec3 col = mix(vec3(0.15, 1.0, 0.6), vec3(0.55, 0.35, 1.0), smoothstep(0.35, 1.0, vUv.y)); gl_FragColor = vec4(col * b * rays * uA * smoothstep(0.0, 0.08, vUv.x) * smoothstep(1.0, 0.92, vUv.x), 1.0); }",
+    });
+    for (let i = 0; i < 3; i++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(radius * 4.5, 34, 80, 1), auroraM); m.position.set(rnd(20), 62 + i * 9, -radius * 0.6 + i * radius * 0.6); m.rotation.y = rnd(0.5); g.add(m); }
+    run(HOLD, (k, dt) => {
+      auroraM.uniforms.uT!.value += dt; auroraM.uniforms.uA!.value = 0.55 * smooth(0, 0.05, k) * (1 - smooth(0.35, 0.6, k));
+      coreM.opacity = 0.3 * (0.75 + 0.25 * Math.sin(k * HOLD * 2)) * (1 - smooth(0.9, 1, k));
+    }, 0.6);
+    // 6) ventisca: copos en torbellino y niebla helada a ras de suelo
+    let wind = true;
+    run(8, (_k, dt) => {
+      if (!wind) return;
+      for (let i = 0; i < Math.round(dt * 200); i++) { const a = Math.random() * TAU, r = rr(2, radius), y = rr(0.5, 9); parts.s(c.x + Math.cos(a) * r, y, c.z + Math.sin(a) * r, -Math.sin(a) * 22 - Math.cos(a) * 2, rr(1, 3), Math.cos(a) * 22 - Math.sin(a) * 2, 0xffffff, rr(0.25, 0.6), 1.4, { drag: 0.6, alpha: 0.85 }); }
+      for (let i = 0; i < Math.round(dt * 30); i++) { const a = Math.random() * TAU, r = rr(4, radius); parts.s(c.x + Math.cos(a) * r, 0.4, c.z + Math.sin(a) * r, -Math.sin(a) * 3, 0.2, Math.cos(a) * 3, 0xdcecff, rr(2, 4), 3, { grow: 1.5, drag: 0.4, alpha: 0.3 }); }
+    });
+    after(8, () => { wind = false; sparks(c.clone().setY(2), "frost", 160, 14, 1.3); });
+    // destellos sueltos sobre el hielo mientras dura
+    run(HOLD - 8, (_k, dt) => { for (let i = 0; i < Math.round(dt * 10 + Math.random() * 0.5); i++) { const a = Math.random() * TAU, r = Math.random() * radius; parts.g(c.x + Math.cos(a) * r, rr(0.2, 4), c.z + Math.sin(a) * r, 0, 0.3, 0, 0xeaf8ff, rr(0.12, 0.25), 0.8, { drag: 1 }); } }, 8);
+    // 7) el deshielo: los picos se hunden goteando, la capa se apaga y se libera todo
+    after(HOLD, () => {
+      const h0 = spikes.map(s => s.scale.y);
+      run(7, (k, dt) => {
+        spikes.forEach((s, i) => { s.scale.y = Math.max(0.01, h0[i]! * (1 - E.inQuad(k))); });
+        sheetM.opacity = 0.82 * (1 - k); crackM.opacity = 0.85 * (1 - k); im.opacity = 0.88 * (1 - E.inQuad(clamp01((k - 0.6) / 0.4)));
+        for (let i = 0; i < Math.round(dt * 40); i++) { const a = Math.random() * TAU, r = Math.random() * radius; parts.s(c.x + Math.cos(a) * r, rr(1, 8), c.z + Math.sin(a) * r, 0, -1, 0, 0x9fd0f0, rr(0.08, 0.15), 0.8, { grav: 9, alpha: 0.8 }); }
+      }, 0, () => dispose(g));
     });
   };
 

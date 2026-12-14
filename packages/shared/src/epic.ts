@@ -28,6 +28,8 @@ export interface EpicDef {
   /** Torbellino: radio desde el que arrastra a las criaturas hacia el mago y cuánto dura. */
   pull?: number; pullSec?: number;
   shout?: string; // grito al lanzarla (sin conjuro)
+  /** Campo que se queda tras el golpe: cada `every` s daña (×`mult` del daño del lanzador) y ralentiza a los enemigos dentro del radio, durante `sec` s. */
+  field?: { sec: number; every: number; mult: number };
 }
 
 export const EPICS: Record<EpicKey, EpicDef> = {
@@ -54,7 +56,7 @@ export const EPICS: Record<EpicKey, EpicDef> = {
     ],
   },
   blizzard: {
-    cast: 4.5, radius: 24, weather: "snow", weatherSec: 240, scar: "frost", scarDelay: 0.4,
+    cast: 4.5, radius: 34, weather: "snow", weatherSec: 240, scar: "frost", scarDelay: 0.4, field: { sec: 45, every: 1, mult: 0.3 },
     weatherMsg: "Un invierno eterno cae sobre todo Valdoria: empieza a nevar.",
     chant: [
       "Viento del norte, aliento de los glaciares eternos…",

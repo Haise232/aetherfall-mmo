@@ -1783,6 +1783,7 @@ if (new URLSearchParams(location.search).has("debug")) {
   /** Cámara para capturas: ángulo respecto a hacia dónde mira tu personaje (rad), inclinación y distancia. */
   (window as unknown as { __me: unknown }).__me = () => views.get(myId);
   (window as unknown as { __scene: unknown }).__scene = scene;
+  (window as unknown as { __renderer: unknown }).__renderer = renderer; // renderer.info: llamadas y triángulos por fotograma
   (window as unknown as { __envFx: unknown }).__envFx = envFx; // probar agujeros y marcas sin lanzar la habilidad
   (window as unknown as { __grass: unknown }).__grass = grass;
   (window as unknown as { __snow: unknown }).__snow = SNOW_COVER; // __snow.value = 1: todo nevado al instante

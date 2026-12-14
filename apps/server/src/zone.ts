@@ -244,6 +244,8 @@ export class Zone {
   // ---- Administración ----
   /** Eventos del mundo activos: id -> fecha de fin (ms). */
   private worldEvents = new Map<WorldEventId, number>();
+  /** Campos que deja una definitiva (la Era de hielo): dañan y ralentizan a los enemigos dentro mientras duran. */
+  private fields: { owner: number; x: number; z: number; r: number; left: number; t: number; every: number; mult: number; el?: ElementId }[] = [];
   private wolfMoonIds: number[] = [];
   private eventOn = (id: WorldEventId) => (this.worldEvents.get(id) ?? 0) > Date.now();
   private worldMsg = (): ServerMsg => ({ t: "world", events: [...this.worldEvents].map(([id, until]) => ({ id, until })) });
@@ -887,6 +889,8 @@ export class Zone {
       const r = epicRadius(sk), pull = epicOf(sk)?.pull;
       if (pull) for (const t of this.ents.values()) if (t.kind === "mob" && this.hostile(p, t) && dist(p.x, p.z, t.x, t.z) <= pull) { t.pull = { x: p.x, z: p.z, left: epicOf(sk)?.pullSec ?? 2 }; this.cancelTele(t); }
       for (const t of [...this.ents.values()]) if (this.hostile(p, t) && dist(p.x, p.z, t.x, t.z) <= r) this.damage(p, t, sk.mult, sk.stun, true, false, { el });
+      const fd = epicOf(sk)?.field;
+      if (fd) this.fields.push({ owner: p.id, x: p.x, z: p.z, r, left: fd.sec, t: fd.every, every: fd.every, mult: fd.mult, el });
       this.fellTrees(p.x, p.z, sk);
       heal();
       return null;
@@ -1386,8 +1390,24 @@ export class Zone {
     return best;
   }
 
+  /** Campos de las definitivas: daño continuo (como tic, sin aturdir) y ralentización a los enemigos dentro. */
+  private stepFields() {
+    for (let i = this.fields.length - 1; i >= 0; i--) {
+      const f = this.fields[i]!, p = this.ents.get(f.owner);
+      if ((f.left -= DT) <= 0 || !p || p.dead) { this.fields.splice(i, 1); continue; }
+      if ((f.t -= DT) > 0) continue;
+      f.t += f.every;
+      for (const t of [...this.ents.values()]) {
+        if (t.dead || !this.hostile(p, t) || dist(f.x, f.z, t.x, t.z) > f.r) continue;
+        if ((f.el === "frost" || f.el === "water") && t.kind === "mob") t.slow = Math.max(t.slow, f.every + SLOW.dur * 0.5);
+        this.damage(p, t, 1, 0, true, false, { el: f.el, dot: Math.max(1, Math.round(p.dmg * f.mult) - t.defense) });
+      }
+    }
+  }
+
   step() {
     this.tick++;
+    if (this.fields.length) this.stepFields();
     this.stepAt = performance.now();
     if (this.tick % 20 === 0) for (const [id, until] of this.worldEvents) if (until <= Date.now()) this.setEvent(id, 0); // eventos que terminan
     if (this.tick % SAVE_EVERY_TICKS === 0) for (const e of this.ents.values()) this.save(e);

@@ -12,6 +12,7 @@ import { COLLIDERS, DEEP_REGION_X, TREES, TREE_COLLIDERS, envOfArea, envOfStrike
 import type { TreeHandles } from "./lobby";
 import type { Grass } from "./grass";
 import { HOLE_STENCIL, holeable } from "./stencil";
+import { frostColor } from "./snowCover";
 
 interface Particles { particle(glow: boolean, x: number, y: number, z: number, vx: number, vy: number, vz: number, color: number, size: number, life: number, o?: { grow?: number; grav?: number; drag?: number; alpha?: number }): void }
 
@@ -98,8 +99,8 @@ const texOf = (k: keyof typeof TEX) => { let t = texCache.get(k); if (!t) { t = 
 
 /** Vida de cada marca en el suelo (s) y si brilla (aditiva). */
 const MARK: Record<EnvMark, { life: number; add?: boolean; grass?: number }> = {
-  scorch: { life: 150, grass: 1 }, frost: { life: 40, grass: 2 }, crater: { life: 180, grass: 3 }, shock: { life: 110, grass: 1 },
-  wet: { life: 35, grass: 4 }, holy: { life: 14, add: true }, arrows: { life: 45, grass: 3 },
+  scorch: { life: 300, grass: 1 }, frost: { life: 150, grass: 2 }, crater: { life: 300, grass: 3 }, shock: { life: 240, grass: 1 },
+  wet: { life: 90, grass: 4 }, holy: { life: 20, add: true }, arrows: { life: 90, grass: 3 },
 };
 
 export interface EnvFx {
@@ -196,7 +197,7 @@ export function createEnvFx(scene: THREE.Scene, trees: TreeHandles, grass: Grass
 
   // ---- agujeros de verdad: disco de plantilla que recorta el suelo + cuenco de tierra debajo ----
   interface Hole { x: number; z: number; r: number; d: number; life: number; max: number; mask: THREE.Mesh; bowl: THREE.Mesh; e: number }
-  const HOLE_SEG = 40, MAX_HOLES = 14, HOLE_LIFE = 150;
+  const HOLE_SEG = 40, MAX_HOLES = 20, HOLE_LIFE = 300;
   const holes: Hole[] = [];
   const holeMaskGeo = new THREE.CircleGeometry(0.985, HOLE_SEG).rotateX(-Math.PI / 2); // un poco menor que el cuenco: sin rendijas
   const holeMaskMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, stencilWrite: true, stencilRef: HOLE_STENCIL, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
@@ -362,28 +363,33 @@ export function createEnvFx(scene: THREE.Scene, trees: TreeHandles, grass: Grass
     }
   }
   // ---- árboles chamuscados: los que quedan de pie alrededor de un fuego se ennegrecen, humean y luego se recuperan ----
-  const charred = new Map<number, { amt: number; t: number }>(), CHAR = new THREE.Color(0x2b221c), cTmp = new THREE.Color();
-  const CHAR_HOLD = 150, CHAR_HEAL = 40;
-  function paintTree(i: number, k: number) {
+  // (y congelados: la Era de hielo los cubre de escarcha azul que brilla y luego se deshiela)
+  const charred = new Map<number, { amt: number; t: number; ice: boolean }>(), CHAR = new THREE.Color(0x2b221c), cTmp = new THREE.Color(), cBase = new THREE.Color();
+  const CHAR_HOLD = 300, ICE_HOLD = 150, CHAR_HEAL = 40;
+  function paintTree(i: number, k: number, ice = false) {
     const h = trees.inst[i]; if (!h) return;
-    h.im.setColorAt(h.i, cTmp.setHex(h.color).lerp(CHAR, k)); if (h.im.instanceColor) h.im.instanceColor.needsUpdate = true;
+    if (ice && k > 0.02) h.im.setColorAt(h.i, frostColor(cTmp, cBase.setHex(h.color), k)); // la escarcha la pinta el sombreador de snowable
+    else h.im.setColorAt(h.i, cTmp.setHex(h.color).lerp(CHAR, ice ? 0 : k));
+    if (h.im.instanceColor) h.im.instanceColor.needsUpdate = true;
   }
-  function charTrees(x: number, z: number, r: number) {
+  function charTrees(x: number, z: number, r: number, ice = false) {
     for (const i of treesIn(x, z, r)) {
       if (fallen.has(i)) continue;
-      const t = TREES[i]!, d = Math.hypot(t.x - x, t.z - z), amt = 0.45 + 0.5 * (1 - d / r), c = charred.get(i);
-      if (c) { c.amt = Math.max(c.amt, amt); c.t = 0; } else charred.set(i, { amt, t: 0 });
+      const t = TREES[i]!, d = Math.hypot(t.x - x, t.z - z), amt = ice ? 0.6 + 0.3 * (1 - d / r) : 0.45 + 0.5 * (1 - d / r), c = charred.get(i);
+      if (c) { c.amt = Math.max(c.amt, amt); c.t = 0; c.ice = ice; } else charred.set(i, { amt, t: 0, ice });
     }
   }
   function stepCharred(dt: number) {
     for (const [i, c] of charred) {
       c.t += dt;
-      const heal = c.t > CHAR_HOLD ? Math.min(1, (c.t - CHAR_HOLD) / CHAR_HEAL) : 0, grow = Math.min(1, c.t / 1.5);
-      paintTree(i, c.amt * grow * (1 - heal));
+      const hold = c.ice ? ICE_HOLD : CHAR_HOLD, heal = c.t > hold ? Math.min(1, (c.t - hold) / CHAR_HEAL) : 0, grow = Math.min(1, c.t / 1.5);
+      paintTree(i, c.amt * grow * (1 - heal), c.ice);
       const t = TREES[i]!;
-      if (c.t < 6 && Math.random() < dt * 14 * c.amt) fx.particle(true, t.x + rnd(-1, 1) * t.s, rnd(1.6, 3.2) * t.s, t.z + rnd(-1, 1) * t.s, rnd(-0.3, 0.3), rnd(1, 2.5), rnd(-0.3, 0.3), Math.random() < 0.5 ? 0xff8a2a : 0xffc04a, rnd(0.2, 0.45), rnd(0.4, 0.8), { grav: -1, drag: 1 }); // llamas en la copa
+      if (c.ice) { // destellos de escarcha y, al deshelar, gotas
+        if (Math.random() < dt * (heal > 0 ? 6 : 1.5)) fx.particle(heal <= 0, t.x + rnd(-1.2, 1.2) * t.s, rnd(1, 3.4) * t.s, t.z + rnd(-1.2, 1.2) * t.s, 0, heal > 0 ? -2 : 0.2, 0, heal > 0 ? 0x9fd0f0 : 0xeaf8ff, rnd(0.08, 0.16), rnd(0.5, 1), { grav: heal > 0 ? 6 : 0 });
+      } else if (c.t < 6 && Math.random() < dt * 14 * c.amt) fx.particle(true, t.x + rnd(-1, 1) * t.s, rnd(1.6, 3.2) * t.s, t.z + rnd(-1, 1) * t.s, rnd(-0.3, 0.3), rnd(1, 2.5), rnd(-0.3, 0.3), Math.random() < 0.5 ? 0xff8a2a : 0xffc04a, rnd(0.2, 0.45), rnd(0.4, 0.8), { grav: -1, drag: 1 }); // llamas en la copa
       else if (c.t < 25 && Math.random() < dt * 2.5 * c.amt) fx.particle(false, t.x + rnd(-0.6, 0.6) * t.s, rnd(2, 3.5) * t.s, t.z + rnd(-0.6, 0.6) * t.s, rnd(-0.3, 0.3), rnd(0.6, 1.4), rnd(-0.3, 0.3), 0x3a3430, rnd(0.6, 1.1), rnd(2, 3.5), { grow: 2.2, grav: -0.1, drag: 0.6, alpha: 0.4 }); // humo
-      if (heal >= 1) { paintTree(i, 0); charred.delete(i); }
+      if (heal >= 1) { paintTree(i, 0, c.ice); charred.delete(i); }
     }
   }
   /** Llamas y humo a lo largo del frente de fuego que recorre la hierba quemada (los primeros segundos). */
@@ -411,9 +417,10 @@ export function createEnvFx(scene: THREE.Scene, trees: TreeHandles, grass: Grass
       const delay = epic ? epicOf(sk)?.scarDelay ?? 0.6 : 0.12;
       after(delay, () => {
         if (env.mark && !(epic && env.mark !== "crater" && env.mark !== "arrows")) markAt(env.mark, x, z, env.r, big); // las épicas pintan su propia quemadura, escarcha, rayo o charco
-        else if (env.mark && MARK[env.mark].grass) spots.push({ x, z, r: env.r, k: MARK[env.mark].grass!, w: 0, life: 0, max: MARK[env.mark].life });
+        else if (env.mark && MARK[env.mark].grass) spots.push({ x, z, r: env.r, k: MARK[env.mark].grass!, w: 0, life: 0, max: env.mark === "frost" ? 120 : MARK[env.mark].life }); // la helada de la Era de hielo dura más
         hitStructures(x, z, env.r || (sk.radius ?? 0), env.power, env.mark);
         if (env.mark === "scorch") charTrees(x, z, env.r * 1.3 + 2); // los de pie alrededor se chamuscan
+        else if (env.mark === "frost" && epic) charTrees(x, z, env.r * 1.15, true); // la Era de hielo congela el bosque
         if (env.holes) holesAt(x, z, env.r, env.holes);
       });
     },
