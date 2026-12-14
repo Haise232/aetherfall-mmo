@@ -1,6 +1,6 @@
 import {
   envOfArea, treesIn, setTreeDown, TREE_REGROW_SEC, ADMIN_LEVEL, ADMIN_JOB_LEVEL, ADMIN_COINS, ADMIN_FORMS, maxedSkills, styleOf, BUFFS, EMOTES, WORLD_EVENTS, START_SKILLS, equippedSkills, skillKey, skillOptions, canRankUp, freePoints, validSkills, SKILL_SLOTS, type SkillState, RARITIES, baseItem, rollRichness, FLY, GATHER, REST_AFTER_HIT, REST_REGEN, SEATS, SEAT_RANGE, TOWNSFOLK_SEATS, GATHER_NODES, GATHER_TOOL, FISHING, fishBiteDelay, RHYTHM, hasRhythm, rhythmAt, GATHER_RARE_XP, GATHER_XP, ITEMS, RARE_GATHER, gatherOfJob, gatherTime, rollGather, MOB, MOB_IDS, MOB_SPAWN_POINTS, mobOf, type MobId, NPCS, PLAYER, QUESTS, SPAWN_POINT, TALK_RANGE, TICK_MS, blessedLook, classOf, clampXZ, clampFlyY, DEEP_SPAWN, HIGHLANDS_X, DEEP_REGION_X, inIslesRegion, PORT_SPAWN, gateAt, TRAVEL_COOLDOWN, type TravelGate, isBoat, type BoatId, BOAT_BOW, BOAT_BEAM, boatFits, SHOPS, SHOP_RANGE, fishPrice, RODS, bestRod, hasTool, DEEP_ROD_TIER, dist, inSafeZone, jobOf, jobXpForNext, npcOf, playerStats, questOf, resumeMain, questLock, questDone, turnInOf, offersOf, MAX_SIDE_QUESTS, type QuestDef, resolveCollisions, skillsOf, MOUNTS, mountOf, SWIM, inWater, LAKE, MARKET_RANGE, DRAGON, DRAGON_LAIR, type MountId, MARKET_RATE_MS, isTradable, passiveOf, stepMover, validLook, xpForNext, VIEW_RADIUS,
-  DODGE, COMBO, dodgeStep, inTeleZone, type MobDef, type TeleZone,
+  DODGE, COMBO, PVP, dodgeStep, inTeleZone, type MobDef, type TeleZone,
   ARCANE_BONUS, BURN, CHAIN, SLOW, FX_BURN, FX_SLOW, burnTickDmg, chainTargets, elementOf, type ElementId,
   castTime, epicOf, epicRadius,
   shipPoses, aboardShip, carryPoint, shipTurn, shipConstrain, type ShipPose,
@@ -14,6 +14,8 @@ import type { BuffId, GatherKind, Pose, WorldEventId, ClientMsg, EntityState, En
 interface Ent extends Mover {
   id: number;
   kind: "player" | "mob" | "boss";
+  /** Modo PvP y último tick en que pegó o recibió de otro jugador (para poder quitárselo). */
+  pvp: boolean; pvpAt: number;
   mob?: MobId; // tipo de criatura (solo kind "mob")
   name: string;
   level: number;
@@ -147,7 +149,7 @@ export class Zone {
       xp: 0, coins: 0, inv: {}, equip: {}, skillCd: [0, 0, 0, 0], skills: START_SKILLS(), account: null, authBusy: false, acc: null, lastAuthMs: 0, stun: 0, sel: null, quest: "guild", questCount: 0, completedQuests: [], sides: [], jobLevel: 1, jobXp: 0, buff: null, buffLeft: 0, named: false, persistent: false,
       ix: 0, iz: 0, mx: 0, mz: 0, mk: 0, lastInput: 0, lastJump: -100, ry: 0, swim: false, boat: null, travelCd: 0, lastShop: 0, fly: false, y: 0, iy: 0, regenAcc: 0, gather: null, rtt: 0, skinned: false, pose: null, seat: null, poseRy: 0, lastHit: -1e9, restAcc: 0, mounts: [], mountSel: null, breathCd: DRAGON.breath.every,
       dodge: null, dodgeCd: 0, iframe: 0, combo: { tgt: null, n: 0, moveT: 0, last: 0 }, spCd: 0, tele: null, dash: null, fleeT: 0, fled: false, strafe: 0, strafeT: 0,
-      burn: null, slow: 0, chant: null, pull: null,
+      burn: null, slow: 0, chant: null, pull: null, pvp: false, pvpAt: -1e9,
     };
     this.ents.set(e.id, e);
     return e;
@@ -572,6 +574,7 @@ export class Zone {
         const t = this.ents.get(msg.target);
         if (!p.persistent || p.dead || p.fly || p.swim || p.boat || !t || t.id === p.id || t.dead || t.fly) return;
         if (inSafeZone(p.x, p.z) || inSafeZone(t.x, t.z)) return; // ciudad: sin combate
+        if (t.kind === "player" && !this.hostile(p, t)) return; // a otro jugador solo con el modo PvP los dos
         p.target = t.id; p.sel = t.id;
         break;
       }
@@ -676,6 +679,15 @@ export class Zone {
       }
       case "hook": {
         this.hook(p);
+        break;
+      }
+      case "pvp": {
+        if (!p.persistent) return;
+        const on = !!msg.on; if (on === p.pvp) return;
+        if (!on && this.tick - p.pvpAt < PVP.offAfter / DT) { this.note(p, `Sigues en combate contra jugadores: podrás quitarte el modo PvP tras ${PVP.offAfter} s sin luchar.`); return; }
+        p.pvp = on;
+        this.note(p, on ? "Modo PvP activado: fuera de la ciudad, otros jugadores con el modo PvP pueden atacarte (y tú a ellos)." : "Modo PvP desactivado.");
+        if (!on && p.target !== null && this.ents.get(p.target)?.kind === "player") p.target = null;
         break;
       }
       case "sit": {
@@ -841,6 +853,7 @@ export class Zone {
     if (e?.weather) this.events.push({ e: "weather", kind: e.weather, sec: e.weatherSec ?? 240, text: e.weatherMsg });
   }
   private hostile(p: Ent, t: Ent | undefined): t is Ent {
+    if (t && p.kind === "player" && t.kind === "player" && !(p.pvp && t.pvp)) return false; // entre jugadores, solo si los dos lo quieren
     return !!t && t !== p && !t.dead && !t.fly && !t.boat && t.y <= 2.5 && (t.kind !== "player" || t.persistent) && !inSafeZone(t.x, t.z);
   }
   /** Ejecuta una habilidad. Devuelve el id del objetivo, null si no tiene, o false si no se pudo lanzar. */
@@ -936,6 +949,8 @@ export class Zone {
     let dmg = dot ? o.dot! : Math.max(1, Math.round(from.dmg * mult * rage * arcane * (crit ? pa!.critMult ?? 2 : 1) * (from.buff ? BUFFS[from.buff].dealt : 1)) - to.defense);
     if (!dot && to.buff) dmg = Math.max(1, Math.round(dmg * BUFFS[to.buff].taken));
     if (!dot && pd?.taken) dmg = Math.max(1, Math.round(dmg * pd.taken));
+    const pvp = from.kind === "player" && to.kind === "player";
+    if (pvp) { dmg = Math.max(1, Math.round(dmg * PVP.dmgMult)); from.pvpAt = to.pvpAt = this.tick; }
     if (to.kind === "mob" && stun > 0) { to.stun = Math.max(to.stun, stun); this.cancelTele(to); } // aturdir corta su ataque anunciado
     if (!dot && el === "fire") to.burn = pa?.burn // quema: no se acumula, se renueva (Pira viva: más larga)
       ? { from: from.id, dmg: Math.max(1, Math.round(dmg * pa.burn)), left: Math.max(1, Math.round(pa.burnSec ?? BURN.ticks)), t: BURN.every }
@@ -1469,7 +1484,8 @@ export class Zone {
       const bx = e.x, bz = e.z; // antes de moverse (barcas y criaturas no pasan del agua a tierra ni al revés)
       const manual = e.ix !== 0 || e.iz !== 0; // con WASD el jugador manda; sin entrada persigue a su objetivo
       if (manual && e.kind === "player") e.combo.moveT += DT; // moverse entre golpes rompe el combo
-      const tgt = e.target !== null ? this.ents.get(e.target) : undefined;
+      let tgt = e.target !== null ? this.ents.get(e.target) : undefined;
+      if (e.kind === "player" && tgt?.kind === "player" && !this.hostile(e, tgt)) { e.target = null; tgt = undefined; } // se quitó el modo PvP (o entró en la ciudad)
       if (e.kind === "mob") this.stepMob(e, md!); // criaturas: su propia IA (stepMob) hace golpe y movimiento
       else if (tgt && !tgt.dead) {
         const d = dist(e.x, e.z, tgt.x, tgt.z);
@@ -1529,7 +1545,7 @@ export class Zone {
       const short: Omit<EntityState, "kind" | "name" | "level" | "maxHp" | "weapon" | "armor" | "look" | "mount" | "mob"> = {
         id: e.id, x: Math.round(e.x * 100) / 100, z: Math.round(e.z * 100) / 100, ry: Math.round(e.ry * 100) / 100,
         y: e.y > 0 ? Math.round(e.y * 10) / 10 : undefined, fly: e.fly || undefined, swim: e.swim || undefined, boat: e.boat ?? undefined, hp: Math.round(e.hp), dead: e.dead,
-        buff: e.buff ?? undefined, stun: e.stun > 0 || undefined, act: e.gather?.kind, skinned: (e.dead && e.skinned) || undefined, pose: e.pose ?? undefined,
+        buff: e.buff ?? undefined, stun: e.stun > 0 || undefined, act: e.gather?.kind, skinned: (e.dead && e.skinned) || undefined, pose: e.pose ?? undefined, pvp: e.pvp || undefined,
         tgt: e.kind !== "player" && e.target !== null && !e.dead ? e.target : undefined,
         fx: e.dead ? undefined : ((e.burn ? FX_BURN : 0) | (e.slow > 0 ? FX_SLOW : 0)) || undefined,
       };

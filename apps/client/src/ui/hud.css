@@ -672,3 +672,10 @@ body:has(#login.open, #create.open) :is(#info, #minimap, #me, #chat, #panel, #ta
 #formpicker .fp-pas { font-weight: 700; font-size: 14px; }
 #formpicker .fp-sk { font-size: 13px; opacity: .8; }
 #formpicker .fp-hint { margin: 0; padding: 8px 22px 16px; font: 14px var(--text); color: var(--cal-d); }
+
+/* Modo PvP: escudo en la esquina inferior derecha, rojo cuando está activo */
+#pvpbadge { position: fixed; right: 14px; bottom: 14px; z-index: 30; padding: 6px 12px; border-radius: 4px; cursor: pointer;
+  font: 600 13px "Alegreya Sans", sans-serif; letter-spacing: 0.04em; color: #d9cfb8; background: rgba(17, 26, 41, 0.82);
+  border: 1px solid rgba(217, 207, 184, 0.35); transition: background 0.2s, color 0.2s, box-shadow 0.2s; }
+#pvpbadge:hover { border-color: rgba(255, 143, 115, 0.8); }
+#pvpbadge.on { color: #fff3ea; background: rgba(150, 34, 24, 0.9); border-color: #ff8f73; box-shadow: 0 0 12px rgba(255, 90, 60, 0.55); }

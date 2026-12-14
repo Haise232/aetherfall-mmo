@@ -260,7 +260,9 @@ const barMat = (color: number) => new THREE.MeshBasicMaterial({ color, depthTest
 const FOE = 0xd8434f, FRIEND = 0x5fae55;
 const BOSS_SCALE = 0.75, BOSS_HOVER = 2.2, BOSS_BARS_Y = 7.6; // el jefe dragón: tamaño, altura a la que vuela y su barra
 const DRAGON_MOUNT_SCALE = 0.55; // envergadura ~8 m: el jinete va sentado entre los hombros
-const isFoe = (k: EntityState["kind"]) => k === "mob" || k === "boss";
+/** Se le puede atacar: criaturas, el jefe y, si los dos llevamos el modo PvP, otro jugador. */
+const isFoe = (s: EntityState) => s.kind === "mob" || s.kind === "boss" || isPvpFoe(s);
+const isPvpFoe = (s: EntityState) => s.kind === "player" && !!s.pvp && s.id !== myId && !!views.get(myId)?.state.pvp;
 
 function nameSprite(text: string, color: string) {
   const c = document.createElement("canvas"); c.width = 320; c.height = 56;
@@ -341,10 +343,10 @@ function upsert(e: EntityState, tick: number, arrive: number) {
   if (v.player) {
     v.player.setDead(e.dead);
     v.player.setLook(playerLook(e.look, e.weapon));
-    const text = "Nv" + e.level + " " + e.name;
+    const text = (e.pvp ? "⚔ " : "") + "Nv" + e.level + " " + e.name; // ⚔ y nombre rojizo: lleva el modo PvP
     if (v.labelText !== text) {
       v.label?.removeFromParent();
-      v.label = nameSprite(text, e.id === myId ? "#9fd0ff" : "#ffffff"); v.label.position.y = 2.9; v.labelText = text;
+      v.label = nameSprite(text, e.pvp ? (e.id === myId ? "#ffb08f" : "#ff7a66") : e.id === myId ? "#9fd0ff" : "#ffffff"); v.label.position.y = 2.9; v.labelText = text;
       v.group.add(v.label);
     }
   }
@@ -720,7 +722,10 @@ ws.onmessage = ev => {
       }
       if (ev.killer === myId && views.get(ev.id)?.state.kind === "mob") floatText(ev.id, "+" + mobOf(views.get(ev.id)?.state.mob).xp + " XP", "note xp");
       if (ev.id === targetId) attacking = false;
-      say(`${k} mató a ${n}`, "#f2a08f");
+      if (dv?.state.kind === "player" && kv?.state.kind === "player") { // combate entre jugadores
+        say(`⚔ ${k} ha derrotado a ${n}`, "#ff8f73");
+        if (ev.killer === myId) floatText(ev.id, "¡Victoria!", "note lvl");
+      } else say(`${k} mató a ${n}`, "#f2a08f");
     } else if (ev.e === "loot") {
       if (ev.to === myId) { const r = rarityOf(ev.item); say("+" + ev.qty + " " + (ITEMS[ev.item]?.name ?? ev.item), r ? "#" + RARITIES[r]!.color.toString(16).padStart(6, "0") : "#a9d99a"); }
     } else if (ev.e === "levelup") {
@@ -927,7 +932,7 @@ function setTarget(id: number | null, attack = false, tell = true) {
   if (id !== targetId) { targetId = id; attacking = false; targetGone = 0; if (tell && !attack) send({ t: "select", target: id }); }
   if (attack && id !== null) {
     const v = views.get(id), me = views.get(myId);
-    if (!v || v.state.kind !== "mob") return;
+    if (!v || !(v.state.kind === "mob" || isPvpFoe(v.state))) return;
     if (swimming) { say("No puedes combatir nadando.", "#f2a08f"); return; }
     if (me && (inSafeZone(me.group.position.x, me.group.position.z) || inSafeZone(v.tx, v.tz))) { say("Dentro de la ciudad no se combate. Sal por una puerta.", "#f2a08f"); return; }
     if (tell) send({ t: "attack", target: id });
@@ -1024,7 +1029,7 @@ const tabV = new THREE.Vector3();
 function cycleTarget() {
   const me = views.get(myId); if (!me) return;
   const px = me.group.position.x, pz = me.group.position.z;
-  const list = [...views.values()].filter(v => isFoe(v.state.kind) && !v.state.dead && v.group.visible)
+  const list = [...views.values()].filter(v => isFoe(v.state) && !v.state.dead && v.group.visible)
     .map(v => {
       tabV.set(v.group.position.x, 1 + v.alt, v.group.position.z).project(camera);
       const off = tabV.z > 1 ? 3 : Math.hypot(tabV.x, tabV.y * 0.8), mine = v.state.tgt === myId, d = Math.hypot(v.tx - px, v.tz - pz);
@@ -1034,6 +1039,17 @@ function cycleTarget() {
   if (!list.length) { say("No hay enemigos cerca.", "#f2a08f"); return; }
   const i = list.findIndex(o => o.id === targetId);
   setTarget(list[(i + 1) % list.length]!.id);
+}
+/** Modo PvP (/pvp o el escudo de la esquina): el servidor confirma con un aviso y el snapshot (`pvp`). */
+function togglePvp() { send({ t: "pvp", on: !views.get(myId)?.state.pvp }); }
+const pvpBadge = document.createElement("button");
+pvpBadge.id = "pvpbadge"; pvpBadge.title = "Modo PvP: combate entre jugadores fuera de la ciudad (/pvp)";
+pvpBadge.onclick = () => { togglePvp(); pvpBadge.blur(); };
+document.body.appendChild(pvpBadge);
+let pvpShown: boolean | null = null;
+function syncPvpBadge() {
+  const on = !!views.get(myId)?.state.pvp; if (on === pvpShown) return; pvpShown = on;
+  pvpBadge.classList.toggle("on", on); pvpBadge.textContent = on ? "⚔ PvP activo" : "⚔ PvP";
 }
 const targetFrame = createTargetFrame(() => setTarget(null));
 // Anillos en el suelo: el del objetivo (cuatro arcos que giran) y uno tenue bajo lo que señala el ratón.
@@ -1055,7 +1071,8 @@ addEventListener("keydown", ev => {
   if (login.open || creator.open || questUi.open || market.open || shop.open) return;
   if (ev.key === "Enter") {
     if (document.activeElement === chatin) {
-      if (chatin.value.trim()) send({ t: "chat", text: chatin.value });
+      if (chatin.value.trim().toLowerCase() === "/pvp") togglePvp();
+      else if (chatin.value.trim()) send({ t: "chat", text: chatin.value });
       chatin.value = ""; chatin.blur();
     } else { keys.clear(); chatin.focus(); }
     return;
@@ -1317,7 +1334,7 @@ const myRange = () => { const st = views.get(myId)?.state; return (st?.look && c
 function nextAttacker(): number | undefined {
   const me = views.get(myId); if (!me) return undefined;
   let best: number | undefined, bd = 40;
-  for (const v of views.values()) if (v.state.tgt === myId && !v.state.dead && isFoe(v.state.kind)) {
+  for (const v of views.values()) if (v.state.tgt === myId && !v.state.dead && isFoe(v.state)) {
     const d = Math.hypot(v.tx - me.group.position.x, v.tz - me.group.position.z); if (d < bd) { bd = d; best = v.state.id; }
   }
   return best;
@@ -1989,7 +2006,7 @@ function frame() {
   dragonSound.listener(camera.position.x, camera.position.y, camera.position.z, yaw);
 
   combatFrame(dt, t, now);
-  fx.update(dt); envFx.update(dt, camera.position); spellFx.update(dt, collectStatus()); swimFx.update(dt); skillBar.update(now); updateBlessedAuras(dt, t); updateDestMark(dt, t);
+  fx.update(dt); envFx.update(dt, camera.position); spellFx.update(dt, collectStatus()); swimFx.update(dt); skillBar.update(now); updateBlessedAuras(dt, t); updateDestMark(dt, t); syncPvpBadge();
   // ---- Misiones: marcas sobre los NPC, seguimiento y guiado ----
   // "!" dorado: ofrece una secundaria que puedes hacer · "?" dorado: entregar o hablar · "?" gris: en curso
   const npcMarks: Record<string, NpcMark> = {};
@@ -2052,7 +2069,7 @@ function frame() {
     npcs.setHover(hn);
     hoverId = hn ? undefined : pick(hoverAt[0], hoverAt[1]); hoverAt = null;
     const hv = hoverId !== undefined ? views.get(hoverId) : undefined;
-    canvas.style.cursor = hn ? TALK_CURSOR : hv ? (isFoe(hv.state.kind) ? SWORD : "pointer") : "";
+    canvas.style.cursor = hn ? TALK_CURSOR : hv ? (isFoe(hv.state) ? SWORD : "pointer") : "";
   }
   const tv = targetId !== null ? views.get(targetId) : undefined;
   if (tv?.state.dead) { const nx = nextAttacker(); if (nx !== undefined) { const atk = autoNextAttack; autoNextAttack = false; setTarget(nx, atk); } } // muerto: al siguiente que te ataque
@@ -2069,7 +2086,7 @@ function frame() {
     (selRing.material as THREE.MeshBasicMaterial).opacity = attacking ? 0.75 + Math.sin(t * 10) * 0.25 : 0.9;
   }
   if (me && tv) targetFrame.update({
-    state: tv.state, distance: Math.hypot(tv.tx - me.group.position.x, tv.tz - me.group.position.z), attacking, hostile: isFoe(tv.state.kind),
+    state: tv.state, distance: Math.hypot(tv.tx - me.group.position.x, tv.tz - me.group.position.z), attacking, hostile: isFoe(tv.state),
     safe: inSafeZone(me.group.position.x, me.group.position.z) || inSafeZone(tv.tx, tv.tz),
   }, dt);
   else targetFrame.update(null, dt);

@@ -167,6 +167,12 @@ Luego abre `http://localhost:8787`.
 - Servidor: `spawnMob`, y en `step` las cifras salen de `mobOf(e.mob)`; `reward(p, id)` usa el botín y la experiencia del tipo y `progressKill(p, id)`. El snapshot lleva `mob`.
 - Cliente: `models/mobs/` (registro `createMobModel` en `index.ts`, contrato `MobModel` en `types.ts`). Animales en `animals.ts` (lobo y araña: modelos CC0 de Quaternius en `public/models/mobs/`; jabalí procedural en `quadruped.ts`). Humanoides en `humanoids.ts` (bandido = KayKit Rogue_Hooded repintado; esqueleto = KayKit Skeletons, CC0; trol = rig del Barbarian deformado en `troll.ts`; carga común en `rig.ts`). Créditos en `public/models/mobs/CREDITOS-*.md`.
 
+### PvP (combate entre jugadores)
+- Reglas en `PVP` (`shared/combat.ts`): solo se pegan dos jugadores con el modo activado y fuera de zona segura; daño ×`dmgMult`; para quitarse el modo hacen falta `offAfter` s sin combate contra jugadores (`Ent.pvpAt`). Sin recompensa por matar a otro jugador.
+- Servidor: `hostile()` es la única puerta (golpes, áreas, autoataque; antes las áreas dañaban a cualquier jugador cercano). Mensaje `pvp {on}`; snapshot `pvp`. Al perder el modo, quien lo tenía de objetivo lo suelta.
+- Cliente: `/pvp` en el chat o el botón `#pvpbadge`; `isFoe(state)`/`isPvpFoe` deciden qué se puede seleccionar y atacar (Tab incluido); nombre con ⚔ en rojizo; aviso «⚔ X ha derrotado a Y».
+- Pruebas: `npx tsx tools/bots/pvp-check.ts`.
+
 ### Lago y nado
 - `SWIM`, `inWater(x, z)` y `PIER` en `world.ts`: el lago ya no es colisionador; dentro se nada (55 % de velocidad, sin atacar, habilidades, saltar, recolectar, sentarse ni montar en monturas de tierra; la escoba y el dragón vuelan por encima). Los enemigos no entran al agua ni eligen a un nadador. Snapshot: `swim`.
 - Cliente: agua con shader propio, orilla, juncos, nenúfares y peces en `world/lake.ts`; salpicaduras, ondas y chapoteo en `world/swimFx.ts`; animación de nado procedural en `Character.setSwimming` (`models/character.ts`).

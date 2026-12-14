@@ -71,6 +71,7 @@ export type ClientMsg =
   | { t: "questAbandon"; id: string } // abandonar una secundaria
   | { t: "gather"; node?: number; corpse?: number } // empezar a recolectar en un punto (o desollar un lobo abatido)
   | { t: "hook" } // durante la faena (E o clic): tirar de la caña al picar o golpe a ritmo (hierbas y mineral)
+  | { t: "pvp"; on: boolean } // modo PvP (combate entre jugadores, ver PVP en combat.ts)
   | { t: "sit"; seat: number } // sentarse en un asiento de SEATS (cualquier movimiento te levanta)
   | { t: "skillUp"; slot: number; opt: number } // aprender o mejorar la opción `opt` de la casilla `slot` (0..3; la definitiva es la 3, opción 0)
   | { t: "skillPick"; slot: number; opt: number } // equipar en la casilla `slot` (0..2) una habilidad ya aprendida
@@ -127,6 +128,7 @@ export interface EntityState {
   swim?: true; // nadando (lago o mar)
   boat?: BoatId; // navegando en esta barca
   pose?: Pose; // sentado en un banco, en el suelo o tumbado
+  pvp?: true; // jugador con el modo PvP: otro jugador con el modo puede atacarlo fuera de la ciudad
   mount?: MountId; // montura elegida si no es la de su clase (p. ej. el dragón)
   mob?: MobId; // tipo de criatura (solo kind "mob")
   tgt?: number; // criaturas y jefe: a quién persiguen o atacan (id)

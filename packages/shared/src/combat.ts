@@ -6,6 +6,10 @@ import { resolveCollisions } from "./world";
 export const DODGE = { dist: 5, dur: 0.35, iframes: 0.3, cd: 4 };
 /** Combo del auto-ataque: el `hits`.º golpe seguido al mismo objetivo pega `mult` y empuja `push` m. Se rompe si te mueves con
  * WASD más de `moveTol` s entre golpes o si pasan `gap` s sin golpear. */
+/** Combate entre jugadores: solo si los dos llevan el modo PvP (/pvp) y ninguno está en zona segura. El daño entre
+ * jugadores se reduce (`dmgMult`), y para quitarse el modo hay que llevar `offAfter` s sin golpear ni recibir golpes de
+ * otro jugador (no sirve para escapar a mitad de pelea). Matar a otro jugador no da recompensa. */
+export const PVP = { dmgMult: 0.6, offAfter: 10 };
 export const COMBO = { hits: 3, mult: 1.5, push: 1.2, moveTol: 0.5, gap: 2.5 };
 
 /** Fracción del recorrido de la rodada hecha a los `t` s (sale rápido y frena: 1 − (1 − u)²). */
