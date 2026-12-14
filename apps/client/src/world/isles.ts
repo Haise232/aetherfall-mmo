@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { holeable } from "./stencil";
+import { snowable } from "./snowCover";
 import {
   BEACH_PALMS, CAPITAL_PLANTS, FISH_STALLS, ISLES, ISLES_REGION_X, ISLE_PALMS, LIGHTHOUSE, MOORED_BOATS, OCEAN_R, PORT, PORT_ANCHOR, PORT_CRANES, PORT_DECKS, PORT_LAMPS,
   PORT_NAME, PORT_PALMS, PORT_PLAZA, SHIPYARD, WRECK, seaDist,
@@ -146,6 +147,7 @@ export function createIsles(scene: THREE.Scene, sun: THREE.DirectionalLight, hem
         c *= 0.9 + ivn(vWp * 1.7) * 0.18;
         diffuseColor.rgb *= c;`);
     };
+    snowable(groundMat);
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(SPAN, SPAN).rotateX(-Math.PI / 2), groundMat);
     ground.position.set(ISLES.x, 0, ISLES.z); ground.receiveShadow = true; root.add(ground);
 

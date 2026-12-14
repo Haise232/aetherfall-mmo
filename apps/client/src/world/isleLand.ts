@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { holeable } from "./stencil";
+import { snowable } from "./snowCover";
 import {
   CYPRESSES, FARMS, ISLE_HILLS, ISLE_PATHS, ISLE_PATH_W, MENHIRS, OLIVE_TREES, TEMPLE, TEMPLE_ALTAR, TEMPLE_COLUMNS, VINEYARD, WATCHTOWER, WINDMILL, HAMLET,
 } from "@mmorpg/shared";
@@ -54,7 +55,7 @@ export function buildIsleLand(root: THREE.Group): IsleLand {
       const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
       g.setAttribute("normal", new THREE.Float32BufferAttribute(new Array(pos.length / 3).fill(0).flatMap(() => [0, 1, 0]), 3)); // siempre hacia arriba (los tramos van en cualquier sentido)
       const tex = noiseTexture(color, 0.2, { cell: 8, repeat: 1, seed: 77 });
-      const m = new THREE.Mesh(g, holeable(new THREE.MeshStandardMaterial({ map: tex, roughness: 1, side: THREE.FrontSide, transparent: opacity < 1, opacity, depthWrite: opacity >= 1, polygonOffset: true, polygonOffsetFactor: off, polygonOffsetUnits: off })));
+      const m = new THREE.Mesh(g, snowable(holeable(new THREE.MeshStandardMaterial({ map: tex, roughness: 1, side: THREE.FrontSide, transparent: opacity < 1, opacity, depthWrite: opacity >= 1, polygonOffset: true, polygonOffsetFactor: off, polygonOffsetUnits: off }))));
       m.position.y = y; m.frustumCulled = false; root.add(m);
     };
     build(ISLE_PATH_W + 1.6, 0xa88a5c, 0.018, 0.45, -2);

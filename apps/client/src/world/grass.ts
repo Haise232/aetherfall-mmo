@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { SNOW } from "./snowCover";
 import {
   BOCAMINA_HILL, BOCAMINA, CITY_R, DRAGON_LAIR, EXTRA_BUILDINGS, FIELDS, ISLES, ISLES_REGION_X, LAKE, LANDS, OCEAN_R, PORT_AREA, ROAD_W, WINDMILLS, WORLD_BOUNDS,
   HIGHLANDS_X, DEEP_REGION_X, coastDist, eastRoadDist, isleFeatureNear,
@@ -110,17 +111,26 @@ uniform float uTime, uRadius, uSP;
 uniform sampler2D uMask;
 // zonas tocadas por las habilidades (envFx): xyz = x, z, radio · w = fuerza 0..1; tipo 1 quemada · 2 helada · 3 aplastada · 4 mojada
 uniform vec4 uSpot[16]; uniform float uSpotK[16];
+// quemada (tipo 1): la parte decimal del tipo es la edad (k = 1 + s/100); el fuego avanza desde el centro hasta el borde
+uniform float uSnow; // capa de nieve de todo el mapa (world/snowCover.ts)
 varying float vH; varying float vDry; varying float vVar; varying vec3 vSpot;
 // suma de las zonas que tocan un punto: x quemada, y helada, z aplastada (aplasta también el cráter y la ola)
 float gHole = 0.0; // 1 dentro de un agujero (tipo 5): ahí no crece nada
+float gFire = 0.0; // llamas: el frente que avanza y las brasas que quedan detrás
 vec3 spotsAt(vec2 p) {
-  vec3 o = vec3(0.0); gHole = 0.0;
+  vec3 o = vec3(0.0); gHole = 0.0; gFire = 0.0;
   for (int i = 0; i < 16; i++) {
     vec4 s = uSpot[i]; if (s.w <= 0.0) continue;
     if (uSpotK[i] > 4.5) { gHole = max(gHole, step(length(p - s.xy), s.z)); continue; }
     float w = s.w * (1.0 - smoothstep(s.z * 0.55, s.z, length(p - s.xy)));
     float k = uSpotK[i];
-    if (k < 1.5) o.x = max(o.x, w); else if (k < 2.5) o.y = max(o.y, w); else o.z = max(o.z, w * (k < 3.5 ? 1.0 : 0.55));
+    if (k < 1.5) {
+      float age = (k - 1.0) * 100.0, d = length(p - s.xy), front = s.z * clamp(0.12 + age / 2.8, 0.0, 1.0);
+      float burnt = w * (1.0 - smoothstep(front - 0.6, front + 0.2, d));
+      o.x = max(o.x, burnt);
+      float edge = s.w * (1.0 - smoothstep(0.0, 1.3, abs(d - front))) * (1.0 - smoothstep(2.8, 5.0, age)) * step(d, s.z);
+      gFire = max(gFire, max(edge, burnt * 0.4 * (1.0 - smoothstep(3.0, 14.0, age))));
+    } else if (k < 2.5) o.y = max(o.y, w); else o.z = max(o.z, w * (k < 3.5 ? 1.0 : 0.55));
   }
   return o;
 }
@@ -184,11 +194,12 @@ export function createGrass(scene: THREE.Scene): Grass {
     uCenter: { value: new THREE.Vector2() }, uCam: { value: new THREE.Vector2() }, uTime: { value: 0 }, uRadius: { value: RADIUS }, uSP: { value: SP },
     uMask: { value: null as THREE.Texture | null }, uMaskOrigin: { value: new THREE.Vector2() }, uMaskSize: { value: new THREE.Vector2(1, 1) },
     uSpot: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) }, uSpotK: { value: new Array<number>(16).fill(0) },
+    uSnow: SNOW,
   };
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, side: THREE.DoubleSide });
   mat.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, U);
-    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\n" + grassVert + "\nattribute float aH; attribute float aB; varying float vBlade;")
+    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\n" + grassVert + "\nattribute float aH; attribute float aB; varying float vBlade; varying float vFire; varying float vWave; varying float vHue;")
       .replace("#include <begin_vertex>", `
       vec2 cid = floor((uCenter + aCell) / uSP + 0.5), rnd = gh22(cid), rnd2 = gh22(cid + 17.3);
       vec2 wp = cid * uSP + (rnd - 0.5) * uSP * 0.95;
@@ -198,26 +209,40 @@ export function createGrass(scene: THREE.Scene): Grass {
       float s = keep * (1.0 - smoothstep(uRadius * 0.62, uRadius, dist)) * (0.7 + rnd2.y * 0.6) * (0.85 + 0.35 * m.r) * (1.0 - 0.3 * m.g);
       vSpot = spotsAt(wp);
       s *= (1.0 - 0.8 * vSpot.x) * (1.0 - gHole); // quemada: rastrojo corto; en un agujero, nada
+      float flick = 0.5 + 0.5 * sin(uTime * 17.0 + rnd.x * 40.0) * sin(uTime * 7.3 + rnd.y * 20.0);
+      s *= 1.0 + 0.45 * gFire * flick; // las que arden se alzan y tiemblan como llamas
+      s *= 1.0 - 0.62 * uSnow * (0.75 + 0.5 * rnd2.x); // enterrada bajo la nieve
+      vFire = gFire * (0.6 + 0.4 * flick);
       float ang = rnd.x * 6.2832, ca = cos(ang), sa = sin(ang);
       vec3 transformed = vec3(position.x * ca - position.z * sa, position.y, position.x * sa + position.z * ca) * (0.82 + rnd.y * 0.38);
       transformed *= vec3(1.0, s, 1.0);
       float gust = 0.75 + 0.5 * sin(uTime * 0.43 + (wp.x + wp.y) * 0.02) * sin(uTime * 0.19 + wp.x * 0.013);
       float sway = (sin(uTime * 1.6 + wp.x * 0.35 + wp.y * 0.21) + 0.5 * sin(uTime * 2.7 + wp.y * 0.6)) * 0.1 * aH * aH * s * gust;
+      sway *= 1.0 - 0.7 * uSnow;
       transformed.x += sway * (1.0 - vSpot.y); transformed.z += sway * 0.6 * (1.0 - vSpot.y); // la helada no se mece
+      // las ráfagas que peinan el prado se ven como ondas de brillo que lo cruzan
+      vWave = smoothstep(0.55, 1.0, sin(uTime * 0.9 - (wp.x * 0.8 + wp.y * 0.6) * 0.09) * 0.5 + 0.5) * gust;
+      vHue = gh22(floor(wp / 7.0) + 3.1).x;
       // aplastada: las hojas se tumban hacia fuera del centro de la zona más cercana
       if (vSpot.z > 0.0) { float a = rnd.y * 6.2832; transformed.y *= 1.0 - 0.85 * vSpot.z; transformed.xz += vec2(cos(a), sin(a)) * aH * 0.35 * vSpot.z; }
       transformed *= 1.0 - gHole; // en un agujero no queda nada (tampoco las tumbadas, que se tienden en el plano del suelo)
       transformed.xz += wp;
       vH = aH; vDry = m.g; vVar = 0.8 + rnd2.x * 0.4; vBlade = aB;`)
       .replace("#include <defaultnormal_vertex>", "#include <defaultnormal_vertex>"); // (normales hacia arriba, de la geometría)
-    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vH; varying float vDry; varying float vVar; varying float vBlade; varying vec3 vSpot;")
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vH; varying float vDry; varying float vVar; varying float vBlade; varying vec3 vSpot; varying float vFire; varying float vWave; varying float vHue; uniform float uSnow;")
       .replace("#include <color_fragment>", `#include <color_fragment>
       // colores en espacio lineal (como los del suelo): pie oscuro y azulado, cuerpo verde y punta fresca (amarella si está seca)
       vec3 col = mix(vec3(0.05, 0.13, 0.035), vec3(0.13, 0.30, 0.06), smoothstep(0.0, 0.6, vH));
       col = mix(col, mix(vec3(0.26, 0.46, 0.10), vec3(0.52, 0.42, 0.13), vDry), smoothstep(0.5, 1.0, vH));
       col = mix(col, mix(vec3(0.012, 0.010, 0.008), vec3(0.30, 0.10, 0.02), smoothstep(0.7, 1.0, vH) * 0.6), vSpot.x); // carbonizada, punta de brasa
       col = mix(col, vec3(0.62, 0.78, 0.92), vSpot.y * (0.45 + 0.55 * vH)); // escarcha
-      diffuseColor.rgb *= col * vVar * vBlade;`);
+      col *= mix(vec3(1.0), mix(vec3(1.06, 0.97, 0.86), vec3(0.9, 1.05, 1.0), vHue), (1.0 - vSpot.x) * 0.8); // corros de otro tono
+      col *= 1.0 + 0.16 * vWave * smoothstep(0.3, 1.0, vH) * (1.0 - vSpot.x); // brillo de la ráfaga
+      col = mix(col, vec3(1.0, 0.32, 0.04), vFire * smoothstep(0.25, 1.0, vH)); // arde
+      col = mix(col, vec3(0.80, 0.86, 0.95), uSnow * (0.5 + 0.5 * vH)); // nevada
+      diffuseColor.rgb *= col * vVar * vBlade;`)
+      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+      totalEmissiveRadiance += vec3(2.4, 0.8, 0.12) * vFire * smoothstep(0.2, 1.0, vH);`);
   };
   // el sombreador de profundidad para las sombras no hace falta: la hierba no proyecta sombra (sí la recibe)
   const mesh = new THREE.Mesh(geo, mat);
@@ -263,7 +288,7 @@ export function createGrass(scene: THREE.Scene): Grass {
   fgeo.setAttribute("aCell", new THREE.InstancedBufferAttribute(fcells, 2));
   fgeo.instanceCount = NF * NF;
   const fmat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, side: THREE.DoubleSide });
-  const UF = { uCenter: U.uCenter, uCam: U.uCam, uTime: U.uTime, uRadius: { value: FLOWER_R }, uSP: U.uSP, uMask: U.uMask, uMaskOrigin: U.uMaskOrigin, uMaskSize: U.uMaskSize, uSpot: U.uSpot, uSpotK: U.uSpotK };
+  const UF = { uCenter: U.uCenter, uCam: U.uCam, uTime: U.uTime, uRadius: { value: FLOWER_R }, uSP: U.uSP, uMask: U.uMask, uMaskOrigin: U.uMaskOrigin, uMaskSize: U.uMaskSize, uSpot: U.uSpot, uSpotK: U.uSpotK, uSnow: SNOW };
   fmat.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, UF);
     sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\n" + grassVert + "\nattribute float aH; attribute float aF; varying float vF; varying float vFTint;")
@@ -275,7 +300,7 @@ export function createGrass(scene: THREE.Scene): Grass {
       // solo en lozano: densidad alta y poco seco, y una por cada ~20 celdas
       float keep = step(rnd3.x, 0.05 * smoothstep(0.55, 0.9, m.r)) * (1.0 - step(0.3, m.g));
       vec3 sp = spotsAt(wp);
-      float s = keep * (1.0 - smoothstep(uRadius * 0.55, uRadius, dist)) * (0.75 + rnd2.y * 0.55) * (1.0 - max(sp.x, max(sp.y, sp.z))) * (1.0 - gHole);
+      float s = keep * (1.0 - smoothstep(uRadius * 0.55, uRadius, dist)) * (0.75 + rnd2.y * 0.55) * (1.0 - max(sp.x, max(sp.y, sp.z))) * (1.0 - gHole) * (1.0 - smoothstep(0.1, 0.5, uSnow)) * (1.0 - gFire);
       float ang = rnd.x * 6.2832, ca = cos(ang), sa = sin(ang);
       vec3 transformed = vec3(position.x * ca - position.z * sa, position.y, position.x * sa + position.z * ca) * s;
       float gust = 0.75 + 0.5 * sin(uTime * 0.43 + (wp.x + wp.y) * 0.02) * sin(uTime * 0.19 + wp.x * 0.013);

@@ -8,7 +8,7 @@
 //    escarcha) en la cara golpeada.
 // Todo con mallas instanciadas y reservas fijas; sin luces reales. Solo presentación: no toca el juego.
 import * as THREE from "three";
-import { COLLIDERS, DEEP_REGION_X, TREES, TREE_COLLIDERS, envOfArea, envOfStrike, epicOf, inWater, setTreeDown, type EnvImpact, type EnvMark, type SkillDef } from "@mmorpg/shared";
+import { COLLIDERS, DEEP_REGION_X, TREES, TREE_COLLIDERS, envOfArea, envOfStrike, epicOf, inWater, setTreeDown, treesIn, type EnvImpact, type EnvMark, type SkillDef } from "@mmorpg/shared";
 import type { TreeHandles } from "./lobby";
 import type { Grass } from "./grass";
 import { HOLE_STENCIL, holeable } from "./stencil";
@@ -361,6 +361,42 @@ export function createEnvFx(scene: THREE.Scene, trees: TreeHandles, grass: Grass
       if (sink >= SINK) { root.remove(m); f.mat.dispose(); f.mesh = undefined; f.mat = undefined; }
     }
   }
+  // ---- árboles chamuscados: los que quedan de pie alrededor de un fuego se ennegrecen, humean y luego se recuperan ----
+  const charred = new Map<number, { amt: number; t: number }>(), CHAR = new THREE.Color(0x2b221c), cTmp = new THREE.Color();
+  const CHAR_HOLD = 150, CHAR_HEAL = 40;
+  function paintTree(i: number, k: number) {
+    const h = trees.inst[i]; if (!h) return;
+    h.im.setColorAt(h.i, cTmp.setHex(h.color).lerp(CHAR, k)); if (h.im.instanceColor) h.im.instanceColor.needsUpdate = true;
+  }
+  function charTrees(x: number, z: number, r: number) {
+    for (const i of treesIn(x, z, r)) {
+      if (fallen.has(i)) continue;
+      const t = TREES[i]!, d = Math.hypot(t.x - x, t.z - z), amt = 0.45 + 0.5 * (1 - d / r), c = charred.get(i);
+      if (c) { c.amt = Math.max(c.amt, amt); c.t = 0; } else charred.set(i, { amt, t: 0 });
+    }
+  }
+  function stepCharred(dt: number) {
+    for (const [i, c] of charred) {
+      c.t += dt;
+      const heal = c.t > CHAR_HOLD ? Math.min(1, (c.t - CHAR_HOLD) / CHAR_HEAL) : 0, grow = Math.min(1, c.t / 1.5);
+      paintTree(i, c.amt * grow * (1 - heal));
+      const t = TREES[i]!;
+      if (c.t < 6 && Math.random() < dt * 14 * c.amt) fx.particle(true, t.x + rnd(-1, 1) * t.s, rnd(1.6, 3.2) * t.s, t.z + rnd(-1, 1) * t.s, rnd(-0.3, 0.3), rnd(1, 2.5), rnd(-0.3, 0.3), Math.random() < 0.5 ? 0xff8a2a : 0xffc04a, rnd(0.2, 0.45), rnd(0.4, 0.8), { grav: -1, drag: 1 }); // llamas en la copa
+      else if (c.t < 25 && Math.random() < dt * 2.5 * c.amt) fx.particle(false, t.x + rnd(-0.6, 0.6) * t.s, rnd(2, 3.5) * t.s, t.z + rnd(-0.6, 0.6) * t.s, rnd(-0.3, 0.3), rnd(0.6, 1.4), rnd(-0.3, 0.3), 0x3a3430, rnd(0.6, 1.1), rnd(2, 3.5), { grow: 2.2, grav: -0.1, drag: 0.6, alpha: 0.4 }); // humo
+      if (heal >= 1) { paintTree(i, 0); charred.delete(i); }
+    }
+  }
+  /** Llamas y humo a lo largo del frente de fuego que recorre la hierba quemada (los primeros segundos). */
+  function burnFront(x: number, z: number, r: number, age: number, dt: number, cam: THREE.Vector3) {
+    if (age > 3.4 || (x - cam.x) ** 2 + (z - cam.z) ** 2 > 90 * 90) return;
+    const front = r * Math.min(1, 0.12 + age / 2.8), n = Math.min(40, Math.round(dt * front * 9 + Math.random()));
+    for (let k = 0; k < n; k++) {
+      const a = rnd(0, 6.283), px = x + Math.cos(a) * front, pz = z + Math.sin(a) * front;
+      fx.particle(true, px, rnd(0.05, 0.3), pz, rnd(-0.4, 0.4), rnd(1.2, 3), rnd(-0.4, 0.4), Math.random() < 0.55 ? 0xff7a1a : 0xffc04a, rnd(0.2, 0.42), rnd(0.35, 0.7), { grav: -1.2, drag: 1.2 });
+      if (Math.random() < 0.18) fx.particle(false, px, 0.4, pz, rnd(-0.3, 0.3), rnd(0.8, 1.6), rnd(-0.3, 0.3), 0x2f2a26, rnd(0.5, 0.9), rnd(1.5, 2.6), { grow: 2.4, grav: -0.1, drag: 0.8, alpha: 0.35 });
+    }
+  }
+
   function regrow(i: number) {
     const f = fallen.get(i); if (!f) return;
     if (f.mesh) { root.remove(f.mesh); f.mat?.dispose(); }
@@ -377,6 +413,7 @@ export function createEnvFx(scene: THREE.Scene, trees: TreeHandles, grass: Grass
         if (env.mark && !(epic && env.mark !== "crater" && env.mark !== "arrows")) markAt(env.mark, x, z, env.r, big); // las épicas pintan su propia quemadura, escarcha, rayo o charco
         else if (env.mark && MARK[env.mark].grass) spots.push({ x, z, r: env.r, k: MARK[env.mark].grass!, w: 0, life: 0, max: MARK[env.mark].life });
         hitStructures(x, z, env.r || (sk.radius ?? 0), env.power, env.mark);
+        if (env.mark === "scorch") charTrees(x, z, env.r * 1.3 + 2); // los de pie alrededor se chamuscan
         if (env.holes) holesAt(x, z, env.r, env.holes);
       });
     },
@@ -421,7 +458,15 @@ export function createEnvFx(scene: THREE.Scene, trees: TreeHandles, grass: Grass
       }
       // hierba: zonas de las marcas y de las épicas, las más cercanas a la cámara
       for (let i = spots.length - 1; i >= 0; i--) { const s = spots[i]!; s.life += dt; const k = s.life / s.max; s.w = Math.min(1, s.life / 0.4) * (k < 0.7 ? 1 : Math.max(0, 1 - (k - 0.7) / 0.3)); if (k >= 1) spots.splice(i, 1); }
-      const all = [...decals.flatMap(d => (d.spot ? [d.spot] : [])), ...spots].filter(s => s.w > 0.01);
+      // quemadas: la edad va en la parte decimal del tipo (el sombreador hace avanzar el fuego desde el centro)
+      type Sp = { x: number; z: number; r: number; k: number; w: number };
+      const aged = (s: Sp, life: number): Sp => {
+        if (s.k !== 1) return s;
+        if (s.w > 0.3) burnFront(s.x, s.z, s.r, life, dt, cam);
+        return { ...s, k: 1 + Math.min(life, 45) / 100 };
+      };
+      const all = [...decals.flatMap(d => (d.spot ? [aged(d.spot, d.life)] : [])), ...spots.map(s => aged(s, s.life))].filter(s => s.w > 0.01);
+      stepCharred(dt);
       all.sort((a, b) => (a.x - cam.x) ** 2 + (a.z - cam.z) ** 2 - ((b.x - cam.x) ** 2 + (b.z - cam.z) ** 2));
       grass.setSpots(all.slice(0, 16));
       rocks.update(dt); debris.update(dt); ice.update(dt); arrows.update(dt);

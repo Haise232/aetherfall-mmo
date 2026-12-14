@@ -21,6 +21,7 @@ import { createWorldBanner } from "./ui/worldEvents";
 import { rayBlockDist } from "@mmorpg/shared";
 import { INTERIOR_ROOMS, CITY_NAME, FLY, GODDESS_STATUE, PRAY_RANGE, ITEMS, mobOf, NPCS, PLAYER, QUESTS, TALK_RANGE, classOf, inSafeZone, isBlessed, jobOf, lookColor, MOUNTS, SWIM, inWater, mountOf, npcOf, passiveOf, questOf, questStep, npcsWithOffers, offersOf, turnInOf, type QuestStep, type LookSel, resolveCollisions, skillsOf, styleOf } from "@mmorpg/shared";
 import { createMobModel, type MobModel } from "./models/mobs";
+import { SNOW as SNOW_COVER } from "./world/snowCover";
 import { Character, playerLook, preloadCharacters } from "./models/character";
 import { Broom } from "./models/broom";
 import { Steed } from "./models/steed";
@@ -1784,6 +1785,8 @@ if (new URLSearchParams(location.search).has("debug")) {
   (window as unknown as { __scene: unknown }).__scene = scene;
   (window as unknown as { __envFx: unknown }).__envFx = envFx; // probar agujeros y marcas sin lanzar la habilidad
   (window as unknown as { __grass: unknown }).__grass = grass;
+  (window as unknown as { __snow: unknown }).__snow = SNOW_COVER; // __snow.value = 1: todo nevado al instante
+  (window as unknown as { __weather: unknown }).__weather = weather; // __weather.start("snow", 240)
   // __char(clase, estilo, dx, dz): un personaje de muestra junto al tuyo (comparar aspectos sin entrar con cada uno)
   (window as unknown as { __char: unknown }).__char = (cls: string, style = 0, dx = 0, dz = 2) => {
     const c = new Character(playerLook([cls as LookSel[0], style, 0])); c.group.position.set(pred.x + dx, 0, pred.z + dz); scene.add(c.group); dbgChars.push(c); return c;

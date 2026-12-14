@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { WeatherKind } from "@mmorpg/shared";
+import { SNOW as SNOW_COVER } from "./snowCover";
 
 // Clima que dejan las definitivas épicas en todo el mapa durante unos minutos (evento «weather» del servidor):
 // sol abrasador (Purgatorio), tormenta con relámpagos (Ecatombe), nieve (Invierno eterno), lluvia (Diluvio) y cielo
@@ -47,6 +48,9 @@ export function createWeather(scene: THREE.Scene, flash: (a: number) => void) {
       const active = !!kind && performance.now() < until && under < 0.5;
       k = Math.max(0, Math.min(1, k + (active ? dt / 3 : -dt / 6)));
       if (k === 0 && kind && !active) kind = null;
+      // la nieve cuaja en todo el mapa (unos 20 s) mientras nieva y se derrite despacio al acabar (también bajo tierra)
+      const snowing = kind === "snow" && performance.now() < until;
+      SNOW_COVER.value = Math.max(0, Math.min(1, SNOW_COVER.value + (snowing ? dt / 20 : -dt / 45)));
       const wet = kind === "rain" || kind === "storm" ? k : 0, cold = kind === "snow" ? k : 0, hot = kind === "sun" ? k : 0;
       const stormK = Math.max(kind === "storm" ? k : 0, api.mods.storm), fireK = api.mods.fire, holyK = api.mods.holy;
       // luces y niebla

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { groundDetail } from "./grass";
 import { holeable } from "./stencil";
+import { snowable } from "./snowCover";
 import { buildFountain } from "./fountain";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import {
@@ -68,7 +69,7 @@ export function buildLobby(scene: THREE.Scene): Lobby {
   const SUN_OFFSET = new THREE.Vector3(40, 90, 26), SUN_DIST = SUN_OFFSET.length();
 
   // --- Suelo ---
-  const outer = new THREE.Mesh(new THREE.PlaneGeometry(2600, 1600), holeable(new THREE.MeshStandardMaterial({ color: 0x33552c, roughness: 1 }))); // más allá del límite: suelo de bosque (también deja ver los agujeros, va justo debajo)
+  const outer = new THREE.Mesh(new THREE.PlaneGeometry(2600, 1600), snowable(holeable(new THREE.MeshStandardMaterial({ color: 0x33552c, roughness: 1 })))); // más allá del límite: suelo de bosque (también deja ver los agujeros, va justo debajo)
   outer.rotation.x = -Math.PI / 2; outer.position.set((WORLD_BOUNDS.x0 + WORLD_BOUNDS.x1) / 2, -0.05, 0); outer.receiveShadow = true; root.add(outer);
 
   // suelo del mundo: rectángulo de los límites (+4 m), a unos 4 m por celda
@@ -91,13 +92,13 @@ export function buildLobby(scene: THREE.Scene): Lobby {
     colors[i * 3] = tmp.r; colors[i * 3 + 1] = tmp.g; colors[i * 3 + 2] = tmp.b;
   }
   gg.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  const groundMat = holeable(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 })); groundDetail(groundMat); // manchas y grano en coordenadas del mundo
+  const groundMat = holeable(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 })); groundDetail(groundMat); snowable(groundMat); // manchas y grano en coordenadas del mundo
   const ground = new THREE.Mesh(gg, groundMat);
   ground.receiveShadow = true; root.add(ground);
 
   // suelo adoquinado de la ciudad, avenidas y plaza
   // Capas de pavimento casi coplanares: además de la altura, un desplazamiento de profundidad por capa evita que parpadeen a lo lejos.
-  const flat = (geo: THREE.BufferGeometry, mat: THREE.Material, y: number) => { holeable(mat); const m = new THREE.Mesh(geo, mat); mat.polygonOffset = true; mat.polygonOffsetFactor = mat.polygonOffsetUnits = -Math.round(y * 100); m.renderOrder = y; m.rotation.x = -Math.PI / 2; m.position.y = y; m.receiveShadow = true; root.add(m); return m; };
+  const flat = (geo: THREE.BufferGeometry, mat: THREE.Material, y: number) => { holeable(mat); snowable(mat); const m = new THREE.Mesh(geo, mat); mat.polygonOffset = true; mat.polygonOffsetFactor = mat.polygonOffsetUnits = -Math.round(y * 100); m.renderOrder = y; m.rotation.x = -Math.PI / 2; m.position.y = y; m.receiveShadow = true; root.add(m); return m; };
   flat(new THREE.CircleGeometry(CITY_R + 1, 96), new THREE.MeshStandardMaterial({ map: noiseTexture(0x8c877b, 0.3, { cell: 4, repeat: 38, seed: 11 }), roughness: 1 }), 0.015);
   const avenue = new THREE.MeshStandardMaterial({ map: noiseTexture(0xa59e8f, 0.2, { lines: 8, repeat: 1, seed: 21 }), roughness: 0.95 });
   const av = (len: number, w: number, x: number, z: number, ry: number, y: number) => {
@@ -337,7 +338,7 @@ export function buildLobby(scene: THREE.Scene): Lobby {
     colored(new THREE.CylinderGeometry(0.22, 0.34, 1.9, 6), 0x6a4a2c, 0, 0.95, 0), colored(new THREE.IcosahedronGeometry(1.3, 1), 0x4f9442, 0, 2.7, 0),
     colored(new THREE.IcosahedronGeometry(0.95, 1), 0x5aa24a, 0.7, 2.2, 0.3), colored(new THREE.IcosahedronGeometry(0.85, 1), 0x469038, -0.6, 3.2, -0.2),
   ])!;
-  const leaf = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 });
+  const leaf = snowable(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 }), "top");
   const treeInst: TreeHandles["inst"] = [];
   const chunked = (geo: THREE.BufferGeometry, mat: THREE.Material, items: { x: number; y?: number; z: number; s: number; sy?: number; ry: number; color: number; ti?: number; kind?: 0 | 1 }[], cell = 70) => {
     const bins = new Map<string, typeof items>();
@@ -353,7 +354,7 @@ export function buildLobby(scene: THREE.Scene): Lobby {
   const tint = () => new THREE.Color().setHSL(0.27 + (r() - 0.5) * 0.05, 0.1, 0.78 + r() * 0.3).getHex();
   for (const [geo, kind] of [[pine, 0], [round, 1]] as const) chunked(geo, leaf, TREES.map((t, ti) => ({ t, ti })).filter(o => o.t.kind === kind).map(({ t, ti }) => ({ x: t.x, z: t.z, s: t.s, ry: r() * 6.28, color: tint(), ti, kind })));
   frontier(chunked, pine, round, leaf, tint, root);
-  chunked(new THREE.IcosahedronGeometry(0.8, 0), std(0xffffff), ROCKS.map(p => ({ x: p.x, y: 0.15, z: p.z, s: p.s, sy: p.s * 0.65, ry: r() * 6.28, color: new THREE.Color().setHSL(0.6, 0.04, 0.45 + r() * 0.25).getHex() })));
+  chunked(new THREE.IcosahedronGeometry(0.8, 0), snowable(std(0xffffff).clone(), "top"), ROCKS.map(p => ({ x: p.x, y: 0.15, z: p.z, s: p.s, sy: p.s * 0.65, ry: r() * 6.28, color: new THREE.Color().setHSL(0.6, 0.04, 0.45 + r() * 0.25).getHex() })));
 
   // --- Hierba y flores alrededor ---
   const tufts: { x: number; z: number; s: number; ry: number; color: number }[] = [];
