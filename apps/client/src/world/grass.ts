@@ -112,10 +112,12 @@ uniform sampler2D uMask;
 uniform vec4 uSpot[16]; uniform float uSpotK[16];
 varying float vH; varying float vDry; varying float vVar; varying vec3 vSpot;
 // suma de las zonas que tocan un punto: x quemada, y helada, z aplastada (aplasta también el cráter y la ola)
+float gHole = 0.0; // 1 dentro de un agujero (tipo 5): ahí no crece nada
 vec3 spotsAt(vec2 p) {
-  vec3 o = vec3(0.0);
+  vec3 o = vec3(0.0); gHole = 0.0;
   for (int i = 0; i < 16; i++) {
     vec4 s = uSpot[i]; if (s.w <= 0.0) continue;
+    if (uSpotK[i] > 4.5) { gHole = max(gHole, step(length(p - s.xy), s.z)); continue; }
     float w = s.w * (1.0 - smoothstep(s.z * 0.55, s.z, length(p - s.xy)));
     float k = uSpotK[i];
     if (k < 1.5) o.x = max(o.x, w); else if (k < 2.5) o.y = max(o.y, w); else o.z = max(o.z, w * (k < 3.5 ? 1.0 : 0.55));
@@ -195,7 +197,7 @@ export function createGrass(scene: THREE.Scene): Grass {
       float keep = step(rnd2.x, m.r * 1.05 - 0.02);
       float s = keep * (1.0 - smoothstep(uRadius * 0.62, uRadius, dist)) * (0.7 + rnd2.y * 0.6) * (0.85 + 0.35 * m.r) * (1.0 - 0.3 * m.g);
       vSpot = spotsAt(wp);
-      s *= 1.0 - 0.8 * vSpot.x; // quemada: rastrojo corto
+      s *= (1.0 - 0.8 * vSpot.x) * (1.0 - gHole); // quemada: rastrojo corto; en un agujero, nada
       float ang = rnd.x * 6.2832, ca = cos(ang), sa = sin(ang);
       vec3 transformed = vec3(position.x * ca - position.z * sa, position.y, position.x * sa + position.z * ca) * (0.82 + rnd.y * 0.38);
       transformed *= vec3(1.0, s, 1.0);
@@ -204,6 +206,7 @@ export function createGrass(scene: THREE.Scene): Grass {
       transformed.x += sway * (1.0 - vSpot.y); transformed.z += sway * 0.6 * (1.0 - vSpot.y); // la helada no se mece
       // aplastada: las hojas se tumban hacia fuera del centro de la zona más cercana
       if (vSpot.z > 0.0) { float a = rnd.y * 6.2832; transformed.y *= 1.0 - 0.85 * vSpot.z; transformed.xz += vec2(cos(a), sin(a)) * aH * 0.35 * vSpot.z; }
+      transformed *= 1.0 - gHole; // en un agujero no queda nada (tampoco las tumbadas, que se tienden en el plano del suelo)
       transformed.xz += wp;
       vH = aH; vDry = m.g; vVar = 0.8 + rnd2.x * 0.4; vBlade = aB;`)
       .replace("#include <defaultnormal_vertex>", "#include <defaultnormal_vertex>"); // (normales hacia arriba, de la geometría)
@@ -272,7 +275,7 @@ export function createGrass(scene: THREE.Scene): Grass {
       // solo en lozano: densidad alta y poco seco, y una por cada ~20 celdas
       float keep = step(rnd3.x, 0.05 * smoothstep(0.55, 0.9, m.r)) * (1.0 - step(0.3, m.g));
       vec3 sp = spotsAt(wp);
-      float s = keep * (1.0 - smoothstep(uRadius * 0.55, uRadius, dist)) * (0.75 + rnd2.y * 0.55) * (1.0 - max(sp.x, max(sp.y, sp.z)));
+      float s = keep * (1.0 - smoothstep(uRadius * 0.55, uRadius, dist)) * (0.75 + rnd2.y * 0.55) * (1.0 - max(sp.x, max(sp.y, sp.z))) * (1.0 - gHole);
       float ang = rnd.x * 6.2832, ca = cos(ang), sa = sin(ang);
       vec3 transformed = vec3(position.x * ca - position.z * sa, position.y, position.x * sa + position.z * ca) * s;
       float gust = 0.75 + 0.5 * sin(uTime * 0.43 + (wp.x + wp.y) * 0.02) * sin(uTime * 0.19 + wp.x * 0.013);

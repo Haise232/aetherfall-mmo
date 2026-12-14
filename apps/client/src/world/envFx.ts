@@ -8,9 +8,10 @@
 //    escarcha) en la cara golpeada.
 // Todo con mallas instanciadas y reservas fijas; sin luces reales. Solo presentación: no toca el juego.
 import * as THREE from "three";
-import { COLLIDERS, TREES, TREE_COLLIDERS, envOfArea, envOfStrike, epicOf, inWater, setTreeDown, type EnvImpact, type EnvMark, type SkillDef } from "@mmorpg/shared";
+import { COLLIDERS, DEEP_REGION_X, TREES, TREE_COLLIDERS, envOfArea, envOfStrike, epicOf, inWater, setTreeDown, type EnvImpact, type EnvMark, type SkillDef } from "@mmorpg/shared";
 import type { TreeHandles } from "./lobby";
 import type { Grass } from "./grass";
+import { HOLE_STENCIL, holeable } from "./stencil";
 
 interface Particles { particle(glow: boolean, x: number, y: number, z: number, vx: number, vy: number, vz: number, color: number, size: number, life: number, o?: { grow?: number; grav?: number; drag?: number; alpha?: number }): void }
 
@@ -111,6 +112,8 @@ export interface EnvFx {
   /** Derribados según el servidor (pares [árbol, cómo] del snapshot; undefined = ninguno). */
   setFelled(list: number[] | undefined): void;
   update(dt: number, cam: THREE.Vector3): void;
+  /** Hondura del suelo en (x, z) por los agujeros (0 o negativa): para bajar a quien los pisa. */
+  groundAt(x: number, z: number): number;
 }
 
 export function createEnvFx(scene: THREE.Scene, trees: TreeHandles, grass: Grass, fx: Particles): EnvFx {
@@ -130,6 +133,7 @@ export function createEnvFx(scene: THREE.Scene, trees: TreeHandles, grass: Grass
     const mat = def.add
       ? new THREE.MeshBasicMaterial({ map: texOf(mark), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
       : new THREE.MeshLambertMaterial({ map: texOf(mark), transparent: true, depthWrite: false, opacity: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    holeable(mat); // la calca no tapa los agujeros: queda como borde
     const m = new THREE.Mesh(decalGeo, mat);
     m.position.set(x, y + decals.length * 0.0006, z); m.rotation.y = Math.random() * Math.PI * 2; m.scale.setScalar(r * 2); m.renderOrder = 2; m.receiveShadow = true;
     root.add(m);
@@ -187,6 +191,59 @@ export function createEnvFx(scene: THREE.Scene, trees: TreeHandles, grass: Grass
 
   // ---- zonas de la hierba sin marca propia (las épicas pintan la suya): las 16 más cercanas a la cámara van a grass ----
   const spots: (NonNullable<Decal["spot"]> & { life: number; max: number })[] = [];
+
+  // ---- agujeros de verdad: disco de plantilla que recorta el suelo + cuenco de tierra debajo ----
+  interface Hole { x: number; z: number; r: number; d: number; life: number; max: number; mask: THREE.Mesh; bowl: THREE.Mesh; e: number }
+  const HOLE_SEG = 40, MAX_HOLES = 14, HOLE_LIFE = 150;
+  const holes: Hole[] = [];
+  const holeMaskGeo = new THREE.CircleGeometry(0.985, HOLE_SEG).rotateX(-Math.PI / 2); // un poco menor que el cuenco: sin rendijas
+  const holeMaskMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, stencilWrite: true, stencilRef: HOLE_STENCIL, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
+  const bowlGeo = (() => {
+    // perfil del cráter (radio, altura) de 0 a 1: fondo redondeado, paredes que se abren hacia el borde
+    const prof = [[0, -1], [0.22, -0.98], [0.42, -0.9], [0.6, -0.76], [0.75, -0.56], [0.87, -0.33], [0.95, -0.13], [1, 0]];
+    const g = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), HOLE_SEG);
+    const pos = g.attributes.position!, col = new Float32Array(pos.count * 3), c = new THREE.Color(), top = new THREE.Color(0x6e5537), deep = new THREE.Color(0x2a1d12), rock = new THREE.Color(0x77706a);
+    for (let i = 0; i < pos.count; i++) {
+      const k = -pos.getY(i), n = Math.sin(pos.getX(i) * 9.1 + pos.getZ(i) * 7.3) * 0.5 + 0.5;
+      c.copy(top).lerp(deep, Math.pow(k, 0.8)).lerp(rock, n > 0.82 ? 0.45 : 0); // tierra que oscurece al fondo con piedras sueltas
+      col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+    }
+    g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    return g;
+  })();
+  const bowlMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true, side: THREE.DoubleSide });
+  /** ¿Cabe un agujero aquí? Fuera del agua y no bajo tierra (allí el suelo es otro). */
+  const holeFits = (x: number, z: number, r: number) => x > DEEP_REGION_X + 200 && ![[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]].some(([dx, dz]) => inWater(x + dx!, z + dz!));
+  function hole(x: number, z: number, r: number, d: number) {
+    if (!holeFits(x, z, r)) return;
+    if (holes.length >= MAX_HOLES) { const old = holes.shift()!; root.remove(old.mask, old.bowl); }
+    const mask = new THREE.Mesh(holeMaskGeo, holeMaskMat), bowl = new THREE.Mesh(bowlGeo, bowlMat);
+    mask.renderOrder = -50; // antes que el suelo, para que este ya encuentre la marca
+    mask.position.set(x, 0.002, z); bowl.position.set(x, 0, z);
+    mask.rotation.y = bowl.rotation.y = Math.random() * 6.28;
+    bowl.receiveShadow = true; mask.frustumCulled = bowl.frustumCulled = true;
+    const h: Hole = { x, z, r, d, life: 0, max: HOLE_LIFE, mask, bowl, e: 0 };
+    root.add(mask, bowl); holes.push(h); setHole(h, 0.01);
+    spots.push({ x, z, r: r * 1.02, k: 5, w: 1, life: 0, max: HOLE_LIFE }); // la hierba de dentro desaparece
+  }
+  function setHole(h: Hole, e: number) {
+    h.e = e;
+    h.mask.scale.setScalar(h.r * Math.max(0.01, e)); h.bowl.scale.set(h.r * Math.max(0.01, e), h.d * Math.max(0.01, e), h.r * Math.max(0.01, e));
+  }
+  /** Agujeros de una habilidad: n = 1 en el centro, si no repartidos (misma semilla en todos los clientes). */
+  function holesAt(x: number, z: number, area: number, spec: { n: number; r: number; d: number }) {
+    if (spec.n === 1) { hole(x, z, spec.r, spec.d); return; }
+    let seed = Math.abs(Math.floor(x * 73.1 + z * 31.7)) % 2147483647 || 1;
+    const sr = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < spec.n; i++) {
+      const a = sr() * 6.283, dd = area * (0.25 + 0.6 * Math.sqrt(sr())), r = spec.r * (0.75 + sr() * 0.5), hx = x + Math.cos(a) * dd, hz = z + Math.sin(a) * dd;
+      after(i * 0.18, () => {
+        hole(hx, hz, r, spec.d * (0.8 + sr() * 0.4));
+        for (let k = 0; k < 10; k++) { const b = rnd(0, 6.28), sp = rnd(2, 6); rocks.add({ x: hx, y: 0.2, z: hz, vx: Math.cos(b) * sp, vy: rnd(4, 9), vz: Math.sin(b) * sp, rx: 0, ry: 0, rz: 0, s: rnd(0.07, 0.16), sy: rnd(0.05, 0.12), max: 40, fly: true, grow: 0, spin: rnd(-8, 8) }); }
+        for (let k = 0; k < 12; k++) { const b = rnd(0, 6.28), sp = rnd(0.8, 2.5); fx.particle(false, hx, 0.3, hz, Math.cos(b) * sp, rnd(1, 3), Math.sin(b) * sp, 0x7a6448, rnd(0.5, 1), rnd(1, 1.8), { grow: 2.2, grav: 0.5, drag: 1.4, alpha: 0.55 }); }
+      });
+    }
+  }
 
   // ---- marcas completas de cada tipo ----
   function markAt(mark: EnvMark, x: number, z: number, r: number, big: boolean) {
@@ -318,6 +375,7 @@ export function createEnvFx(scene: THREE.Scene, trees: TreeHandles, grass: Grass
         if (env.mark && !(epic && env.mark !== "crater" && env.mark !== "arrows")) markAt(env.mark, x, z, env.r, big); // las épicas pintan su propia quemadura, escarcha, rayo o charco
         else if (env.mark && MARK[env.mark].grass) spots.push({ x, z, r: env.r, k: MARK[env.mark].grass!, w: 0, life: 0, max: MARK[env.mark].life });
         hitStructures(x, z, env.r || (sk.radius ?? 0), env.power, env.mark);
+        if (env.holes) holesAt(x, z, env.r, env.holes);
       });
     },
     strike(sk, x, z, delay = 0.25) {
@@ -325,6 +383,14 @@ export function createEnvFx(scene: THREE.Scene, trees: TreeHandles, grass: Grass
       after(delay, () => markAt(env.mark!, x, z, env.r, false));
     },
     fell(list, x, z, how) { for (const i of list) down(i, how, { x, z }); },
+    groundAt(x, z) {
+      let y = 0;
+      for (const h of holes) {
+        const r = h.r * h.e, d2 = (x - h.x) ** 2 + (z - h.z) ** 2; if (d2 >= r * r) continue;
+        const u = Math.sqrt(d2) / r; y = Math.min(y, -h.d * h.e * (1 - u * u) * 0.92); // (cerca del perfil del cuenco)
+      }
+      return y;
+    },
     setFelled(list) {
       const now = new Set<number>();
       if (list) for (let k = 0; k < list.length; k += 2) { const i = list[k]!; now.add(i); if (!fallen.has(i)) down(i, list[k + 1] === 2 ? 2 : 1); }
@@ -351,6 +417,13 @@ export function createEnvFx(scene: THREE.Scene, trees: TreeHandles, grass: Grass
       all.sort((a, b) => (a.x - cam.x) ** 2 + (a.z - cam.z) ** 2 - ((b.x - cam.x) ** 2 + (b.z - cam.z) ** 2));
       grass.setSpots(all.slice(0, 16));
       rocks.update(dt); debris.update(dt); ice.update(dt); arrows.update(dt);
+      // agujeros: se abren de golpe y, al final, la tierra los va rellenando
+      for (let i = holes.length - 1; i >= 0; i--) {
+        const h = holes[i]!; h.life += dt;
+        const open = 1 - Math.pow(1 - Math.min(1, h.life / 0.22), 3), fill = h.life > h.max - 6 ? Math.max(0, (h.max - h.life) / 6) : 1;
+        setHole(h, open * fill);
+        if (h.life >= h.max) { root.remove(h.mask, h.bowl); holes.splice(i, 1); }
+      }
       for (const f of fallen.values()) stepTree(f, dt);
       for (const [i, g] of regrowing) { // brota del suelo
         g.t += dt; const k = Math.min(1, g.t / 3.5), e = 1 - (1 - k) ** 3;

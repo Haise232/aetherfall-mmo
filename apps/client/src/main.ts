@@ -79,7 +79,7 @@ const minimap = createMinimap();
 const $ = (id: string) => document.getElementById(id)!;
 const info = $("info"), hpfill = $("hpfill"), hptxt = $("hptxt"), log = $("log"), chatin = $("chatin") as HTMLInputElement, deadEl = $("dead"), panel = $("panel"), xpfill = $("xpfill"), pname = $("pname"), lvl = $("lvl");
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true }); // (plantilla: agujeros en el suelo, world/stencil.ts)
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -203,6 +203,7 @@ interface View {
   samples: Sample[]; // posiciones recibidas (hora del servidor) para interpolar a los demás
   iry: number; // orientación interpolada
   ex: number; ez: number; // desvío visual que se disipa (al llegar un snapshot tras extrapolar)
+  hole?: number; // hondura del agujero del suelo que pisa (world/envFx.ts)
   sink?: number; // hundida bajo tierra (las raíces de Yggdrasil la arrastran: world/epic.ts)
 }
 const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
@@ -1762,6 +1763,8 @@ if (new URLSearchParams(location.search).has("debug")) {
   /** Cámara para capturas: ángulo respecto a hacia dónde mira tu personaje (rad), inclinación y distancia. */
   (window as unknown as { __me: unknown }).__me = () => views.get(myId);
   (window as unknown as { __scene: unknown }).__scene = scene;
+  (window as unknown as { __envFx: unknown }).__envFx = envFx; // probar agujeros y marcas sin lanzar la habilidad
+  (window as unknown as { __grass: unknown }).__grass = grass;
   (window as unknown as { __cam: unknown }).__cam = (rel: number, pitch: number, dist: number) => { cam.yaw = (views.get(myId)?.heading ?? 0) + rel; cam.pitch = pitch; cam.dist = dist; };
   /** Prueba visual del cambio de forma del administrador (Ñ): fuerza su anuncio sin esperarlo del snapshot. */
   (window as unknown as { __form: unknown }).__form = (look: LookSel) => onAdminForm(look);
@@ -1818,7 +1821,10 @@ function frame() {
     const shipK = v === me ? myShip : v.onShip ?? -1;
     v.deck = (v.deck ?? 0) + ((shipK >= 0 ? SHIP.deckY + ships.bob(shipK) : 0) - (v.deck ?? 0)) * Math.min(1, dt * 10);
     if (v.deck < 0.002) v.deck = 0;
-    v.rot.position.y = v.alt + hop + v.deck + (v.sink ?? 0);
+    // agujeros del suelo (Terremoto, meteoros...): quien va a pie baja al fondo, suave
+    const hole = v.alt < 0.3 && !v.deck ? envFx.groundAt(v.group.position.x, v.group.position.z) : 0;
+    v.hole = (v.hole ?? 0) + (hole - (v.hole ?? 0)) * Math.min(1, dt * 12);
+    v.rot.position.y = v.alt + hop + v.deck + (v.sink ?? 0) + v.hole;
     const wd = (v.sw ?? 0) * 1.1 - v.deck;
     v.bars.position.y = v.barsY + v.alt + (v.seatY ?? 0) - wd;
     if (v.label && !v.dragon) v.label.position.y = 2.9 + v.alt + (v.seatY ?? 0) - wd;

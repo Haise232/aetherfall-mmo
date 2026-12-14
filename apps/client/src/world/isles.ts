@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { holeable } from "./stencil";
 import {
   BEACH_PALMS, CAPITAL_PLANTS, FISH_STALLS, ISLES, ISLES_REGION_X, ISLE_PALMS, LIGHTHOUSE, MOORED_BOATS, OCEAN_R, PORT, PORT_ANCHOR, PORT_CRANES, PORT_DECKS, PORT_LAMPS,
   PORT_NAME, PORT_PALMS, PORT_PLAZA, SHIPYARD, WRECK, seaDist,
@@ -130,7 +131,7 @@ export function createIsles(scene: THREE.Scene, sun: THREE.DirectionalLight, hem
     }));
     sea.position.set(ISLES.x, 0.06, ISLES.z); sea.frustumCulled = false; sea.renderOrder = 0.06; root.add(sea);
     // ---- Tierra: arena junto al agua, prado con matices hacia dentro ----
-    const groundMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 });
+    const groundMat = holeable(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 }));
     groundMat.onBeforeCompile = sh => {
       sh.uniforms.uCoast = { value: coast }; sh.uniforms.uOrigin = U.uOrigin;
       sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vWp;")

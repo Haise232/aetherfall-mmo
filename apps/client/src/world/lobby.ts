@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { groundDetail } from "./grass";
+import { holeable } from "./stencil";
 import { buildFountain } from "./fountain";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import {
@@ -67,7 +68,7 @@ export function buildLobby(scene: THREE.Scene): Lobby {
   const SUN_OFFSET = new THREE.Vector3(40, 90, 26), SUN_DIST = SUN_OFFSET.length();
 
   // --- Suelo ---
-  const outer = new THREE.Mesh(new THREE.PlaneGeometry(2600, 1600), new THREE.MeshStandardMaterial({ color: 0x33552c, roughness: 1 })); // más allá del límite: suelo de bosque
+  const outer = new THREE.Mesh(new THREE.PlaneGeometry(2600, 1600), holeable(new THREE.MeshStandardMaterial({ color: 0x33552c, roughness: 1 }))); // más allá del límite: suelo de bosque (también deja ver los agujeros, va justo debajo)
   outer.rotation.x = -Math.PI / 2; outer.position.set((WORLD_BOUNDS.x0 + WORLD_BOUNDS.x1) / 2, -0.05, 0); outer.receiveShadow = true; root.add(outer);
 
   // suelo del mundo: rectángulo de los límites (+4 m), a unos 4 m por celda
@@ -90,13 +91,13 @@ export function buildLobby(scene: THREE.Scene): Lobby {
     colors[i * 3] = tmp.r; colors[i * 3 + 1] = tmp.g; colors[i * 3 + 2] = tmp.b;
   }
   gg.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  const groundMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }); groundDetail(groundMat); // manchas y grano en coordenadas del mundo
+  const groundMat = holeable(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 })); groundDetail(groundMat); // manchas y grano en coordenadas del mundo
   const ground = new THREE.Mesh(gg, groundMat);
   ground.receiveShadow = true; root.add(ground);
 
   // suelo adoquinado de la ciudad, avenidas y plaza
   // Capas de pavimento casi coplanares: además de la altura, un desplazamiento de profundidad por capa evita que parpadeen a lo lejos.
-  const flat = (geo: THREE.BufferGeometry, mat: THREE.Material, y: number) => { const m = new THREE.Mesh(geo, mat); mat.polygonOffset = true; mat.polygonOffsetFactor = mat.polygonOffsetUnits = -Math.round(y * 100); m.renderOrder = y; m.rotation.x = -Math.PI / 2; m.position.y = y; m.receiveShadow = true; root.add(m); return m; };
+  const flat = (geo: THREE.BufferGeometry, mat: THREE.Material, y: number) => { holeable(mat); const m = new THREE.Mesh(geo, mat); mat.polygonOffset = true; mat.polygonOffsetFactor = mat.polygonOffsetUnits = -Math.round(y * 100); m.renderOrder = y; m.rotation.x = -Math.PI / 2; m.position.y = y; m.receiveShadow = true; root.add(m); return m; };
   flat(new THREE.CircleGeometry(CITY_R + 1, 96), new THREE.MeshStandardMaterial({ map: noiseTexture(0x8c877b, 0.3, { cell: 4, repeat: 38, seed: 11 }), roughness: 1 }), 0.015);
   const avenue = new THREE.MeshStandardMaterial({ map: noiseTexture(0xa59e8f, 0.2, { lines: 8, repeat: 1, seed: 21 }), roughness: 0.95 });
   const av = (len: number, w: number, x: number, z: number, ry: number, y: number) => {

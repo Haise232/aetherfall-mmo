@@ -86,7 +86,8 @@ Luego abre `http://localhost:8787`.
 - Reglas en `shared/env.ts`: `envOfArea(sk)` / `envOfStrike(sk)` dicen qué marca deja cada habilidad (quemado, escarcha, cráter, rayo, mojado, luz, flechas) y si derriba o quema árboles (`fell`, `fellR`). `TREE_COLLIDERS` (mismo índice que `TREES`) y `Collider.off`: un árbol caído deja de chocar.
 - Servidor (`zone.ts`): `fellTrees` en las habilidades de área (nunca en zona segura); vuelven a crecer a los `TREE_REGROW_SEC`. Evento `fell {trees, x, z, how}` y en el snapshot `felled` (pares árbol, forma).
 - Cliente: `world/envFx.ts` (calcas en el suelo, cráteres con piedras, carámbanos, ascuas, flechas clavadas, golpes en muros cercanos con grietas, hollín o escarcha, árboles que caen o arden y tocón; todo con pools fijos) y `grass.setSpots` (hierba quemada, helada, aplastada o mojada). Árboles por instancia en `lobby.trees`.
-- Pruebas: `npx tsx tools/bots/env-check.ts`.
+- Agujeros de verdad (`holes` en `EnvImpact`: Terremoto y golpes sísmicos, meteoros, definitivas de rayo): disco de plantilla que recorta el suelo (`world/stencil.ts`: `holeable(mat)` en todo material de suelo o pegado a él, incluido el plano exterior `outer` de `lobby.ts`, que está justo debajo) y cuenco de tierra; la hierba desaparece dentro (zona de tipo 5) y los personajes bajan con `envFx.groundAt`. El renderizador necesita `stencil: true`. Si añades un suelo nuevo, márcalo con `holeable` o tapará los agujeros.
+- Pruebas: `npx tsx tools/bots/env-check.ts`. En el navegador con `?debug`: `__envFx.area(skillDef, x, z)` provoca las marcas y agujeros sin lanzar nada.
 
 ### Animaciones compartidas (personajes vivos)
 - `public/models/anim/RigMedium.glb` (KayKit Character Animations 1.1, solo clips): `sharedClips()` de `models/character.ts` se los añade a todo `Character` (sin pisar los propios) y a los `RigMob` con `shared: true`.
