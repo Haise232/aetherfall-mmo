@@ -34,6 +34,8 @@ export interface EpicDeps {
   foes(x: number, z: number, r: number): { id: number; pos: THREE.Vector3 }[];
   /** Hunde (y < 0) o devuelve (0) el dibujo de una criatura (raíces de Yggdrasil). */
   sink(id: number, y: number): void;
+  /** Abre un agujero de verdad en el suelo (world/envFx.ts): la espada del juicio, los rayos de la Ecatombe. */
+  hole(x: number, z: number, r: number, d: number): void;
   shake(a: number): void;
   flash(a: number): void;
   log(text: string, color: string): void;
@@ -123,7 +125,7 @@ export function createEpic(d: EpicDeps) {
     fadeOut(g, dur);
   };
   /** Rayo colosal con ramificaciones (sc = 1 el principal; menor, los secundarios). */
-  const megaBolt = (top: THREE.Vector3, bottom: THREE.Vector3, glow: number, sc = 1) => {
+  const megaBolt = (top: THREE.Vector3, bottom: THREE.Vector3, glow: number, sc = 1, flicker = 0) => {
     const g = new THREE.Group(); root.add(g);
     const core = glowMat(0xffffff, 1), sheath = glowMat(glow, 0.55), halo = glowMat(glow, 0.2);
     const pts = boltPts(top, bottom, Math.max(8, Math.floor(top.distanceTo(bottom) / 3)), 4.5 * sc);
@@ -136,7 +138,9 @@ export function createEpic(d: EpicDeps) {
       g.add(new THREE.Mesh(polyTube(bp, 0.35 * sc), core), new THREE.Mesh(polyTube(bp, 1.1 * sc), sheath));
     }
     const f = 0.4 + sc * 0.6;
-    run(1.5 * f, k => { core.opacity = Math.max(0, 1 - k / (0.2 / f + 0.001)); sheath.opacity = 0.55 * Math.max(0, 1 - k * 1.6); halo.opacity = 0.2 * (1 - k); }, 0, () => dispose(g));
+    // los rayos de verdad parpadean: varias descargas por el mismo canal antes de apagarse
+    const strobe = (t: number) => flicker > 0 && t < flicker * 0.09 ? (Math.floor(t / 0.045) % 2 ? 0.25 : 1) : 1;
+    run(1.5 * f, k => { const st = strobe(k * 1.5 * f), cf = flicker > 0 ? Math.max(0, 1 - Math.max(0, k * 1.5 * f - flicker * 0.09) / 0.25) : Math.max(0, 1 - k / (0.2 / f + 0.001)); core.opacity = cf * st; sheath.opacity = 0.55 * Math.max(0, 1 - k * 1.6) * st; halo.opacity = 0.2 * (1 - k) * st; }, 0, () => dispose(g));
   };
   /** Explosión de luz: esfera que se hincha, columna hasta el cielo y anillo. */
   const lightExplosion = (at: THREE.Vector3, radius: number, gold = GOLD) => {
@@ -407,24 +411,68 @@ export function createEpic(d: EpicDeps) {
     const c = v3(p.x, 0, p.z), S = S0 ?? stormClouds(c, radius, 0.6), top = c.clone().setY(STORM_Y - 10), col = ELEMENTS.lightning.color, glow = 0xdde8ff;
     const f0 = S.funMat.opacity;
     run(0.7, k => { S.funnel.scale.y = Math.max(0.05, 1 - k); S.funMat.opacity = f0 * (1 - k); }, 0.3);
+    // 1) el líder: ramas finas que bajan a saltos desde la nube buscando el suelo, y una que sube del suelo a su encuentro
+    const lead = new THREE.Group(); root.add(lead);
+    const leadM = glowMat(0xeaf2ff, 0.9), leadS = glowMat(glow, 0.35);
+    for (let b = 0; b < 6; b++) {
+      const end = c.clone().add(v3(rnd(26), b === 0 ? 4 : rr(12, 34), rnd(26))), pts = boltPts(top, end, 14, 4);
+      pts.forEach((pt, i) => after(0.02 + (i / pts.length) * 0.3 * (b === 0 ? 1 : rr(0.8, 1.3)), () => {
+        if (i === 0) return; const a = pts[i - 1]!;
+        lead.add(new THREE.Mesh(polyTube([a, pt], b === 0 ? 0.28 : 0.14, 4), leadM), new THREE.Mesh(polyTube([a, pt], b === 0 ? 0.9 : 0.45, 4), leadS));
+      }));
+    }
+    after(0.18, () => { const up = boltPts(c.clone().setY(0.2), c.clone().setY(5), 4, 0.8); lead.add(new THREE.Mesh(polyTube(up, 0.25, 4), leadM)); sparks(c.clone().setY(0.4), "lightning", 30, 5, 0.6); });
+    after(0.35, () => dispose(lead));
+    // el suelo se carga: chispas que suben y pelos de luz en todo el círculo
+    run(0.35, (_k, dt) => { for (let i = 0; i < Math.round(dt * 220); i++) { const a = Math.random() * TAU, r = Math.random() * radius * 0.6; parts.g(c.x + Math.cos(a) * r, 0.3, c.z + Math.sin(a) * r, 0, rr(2, 6), 0, 0xdfe9ff, rr(0.15, 0.35), 0.35, { drag: 1 }); } });
     after(0.35, () => {
-      for (let k = 0; k < 3; k++) after(k * 0.11, () => { megaBolt(top, c.clone().add(v3(rnd(4) * k, 0.3, rnd(4) * k)), glow, k === 0 ? 1 : 0.8); d.flash(0.9 - k * 0.2); });
+      // 2) la descarga de retorno: tres rayos colosales por el mismo canal, que parpadean
+      for (let k = 0; k < 3; k++) after(k * 0.11, () => { megaBolt(top, c.clone().add(v3(rnd(4) * k, 0.3, rnd(4) * k)), glow, k === 0 ? 1.35 : 0.85, k === 0 ? 5 : 2); d.flash(1 - k * 0.2); });
+      for (const t of [0.09, 0.2, 0.33]) after(t, () => d.flash(0.75));
+      d.hole(c.x, c.z, Math.min(8, radius * 0.28), 3.6);
       const g = new THREE.Group(); g.position.copy(c); root.add(g);
-      const pm = glowMat(0xe0f0ff, 0.8), pillar = new THREE.Mesh(new THREE.CylinderGeometry(8, 13, STORM_Y - 10, 24, 1, true), pm); pillar.position.y = (STORM_Y - 10) / 2; g.add(pillar);
-      const dm = glowMat(0xccdeff, 0.4), dome = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 14, 0, TAU, 0, Math.PI / 2), dm); dome.scale.setScalar(3); g.add(dome);
-      run(1, k => { const s = lerp(0.05, 1, 1 - E.inQuad(clamp01(k / 0.9))); pillar.scale.set(s, 1, s); pm.opacity = 0.8 * (1 - clamp01(k / 0.9)); dome.scale.setScalar(lerp(3, radius * 1.5, E.outCubic(k))); dm.opacity = 0.4 * (1 - E.inQuad(k)); }, 0, () => after(4, () => dispose(g)));
+      const pm = glowMat(0xe0f0ff, 0.85), pillar = new THREE.Mesh(new THREE.CylinderGeometry(8, 13, STORM_Y - 10, 24, 1, true), pm); pillar.position.y = (STORM_Y - 10) / 2; g.add(pillar);
+      const dm = glowMat(0xccdeff, 0.45), dome = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 14, 0, TAU, 0, Math.PI / 2), dm); dome.scale.setScalar(3); g.add(dome);
+      const ballM = glowMat(0xffffff, 1), ball = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), ballM); ball.position.y = 2; g.add(ball);
+      run(1, k => {
+        const s = lerp(0.05, 1, 1 - E.inQuad(clamp01(k / 0.9))); pillar.scale.set(s, 1, s); pm.opacity = 0.85 * (1 - clamp01(k / 0.9));
+        dome.scale.setScalar(lerp(3, radius * 1.5, E.outCubic(k))); dm.opacity = 0.45 * (1 - E.inQuad(k));
+        ball.scale.setScalar(2 + 10 * E.outExpo(clamp01(k / 0.25))); ballM.opacity = 1 - clamp01(k / 0.4);
+      }, 0, () => { pillar.visible = dome.visible = ball.visible = false; });
+      // 3) vidrio fundido en el cráter: un aro y grietas al blanco que se enfrían a naranja y se apagan
+      const hr = Math.min(8, radius * 0.28), glass = new THREE.Color(), hot = new THREE.Color(0xf4f8ff), warm = new THREE.Color(0xff8a2a);
+      const rimM = glowMat(0xf4f8ff, 0.95), rim = new THREE.Mesh(new THREE.RingGeometry(hr * 0.86, hr * 1.06, 64), rimM); rim.rotation.x = -Math.PI / 2; rim.position.y = 0.06; g.add(rim);
+      const fulM = glowMat(0xf4f8ff, 0.95);
+      for (let i = 0; i < 18; i++) {
+        const a = (TAU * i) / 18 + rnd(0.25), from = v3(Math.cos(a) * hr, 0.06, Math.sin(a) * hr), pts = boltPts(from, v3(Math.cos(a) * hr * rr(1.8, 3.4), 0.06, Math.sin(a) * hr * rr(1.8, 3.4)), 8, 1.6).map(q => q.setY(0.06));
+        const m = new THREE.Mesh(polyTube(pts, rr(0.08, 0.2), 4), fulM); m.scale.y = 0.3; g.add(m);
+      }
+      const bottomM = glowMat(0xbfd6ff, 0.8), bottom = new THREE.Mesh(new THREE.CircleGeometry(hr * 0.6, 40), bottomM); bottom.rotation.x = -Math.PI / 2; bottom.position.y = -3.6 * 0.8; g.add(bottom);
+      run(12, (k, dt) => {
+        glass.copy(hot).lerp(warm, smooth(0, 0.45, k)); rimM.color.copy(glass); fulM.color.copy(glass);
+        rimM.opacity = 0.95 * (1 - smooth(0.5, 1, k)); fulM.opacity = 0.95 * (1 - smooth(0.3, 0.85, k)); bottomM.opacity = 0.8 * (1 - smooth(0.2, 0.9, k));
+        if (Math.random() < dt * 8 * (1 - k)) { const a = Math.random() * TAU; parts.s(c.x + Math.cos(a) * hr * rr(0.3, 1), 0.3, c.z + Math.sin(a) * hr * rr(0.3, 1), 0, rr(1, 2.5), 0, 0x5c5a60, rr(1.5, 3), 2.5, { grow: 1.4, drag: 0.6, alpha: 0.35 }); }
+      }, 0, () => dispose(g));
       impact(c, "lightning", 9, true); ringFx(c, radius * 1.6, glow, 1); ringFx(c, radius, glow, 0.7); ringFx(c, radius * 0.5, glow, 0.45);
       shakeAt(c, 1, radius * 4);
-      for (let i = 0; i < 10; i++) {
-        const a = (TAU * i) / 10 + Math.random() * 0.3, mid = c.clone().add(v3(Math.cos(a + 0.2), 0, Math.sin(a + 0.2)).multiplyScalar(radius * 0.5)).setY(0.4), end = c.clone().add(v3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(radius)).setY(0.3);
-        beam(c.clone().setY(0.4), mid, col, 0.5, 6, 0.5); beam(mid, end, col, 0.35, 6, 0.5);
+      for (let i = 0; i < 14; i++) {
+        const a = (TAU * i) / 14 + Math.random() * 0.3, mid = c.clone().add(v3(Math.cos(a + 0.2), 0, Math.sin(a + 0.2)).multiplyScalar(radius * 0.5)).setY(0.4), end = c.clone().add(v3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(radius)).setY(0.3);
+        beam(c.clone().setY(0.4), mid, col, 0.6, 6, 0.6); beam(mid, end, col, 0.4, 6, 0.6);
       }
-      sparks(c.clone().setY(0.3), "lightning", 150, 14, 1.4);
+      sparks(c.clone().setY(0.3), "lightning", 200, 16, 1.5);
     });
-    for (let i = 0; i < 30; i++) after(0.9 + Math.random() * 3.2, () => {
+    // 4) arcos que reptan por el suelo cargado durante unos segundos
+    run(4, (k, dt) => {
+      if (Math.random() > dt * 14 * (1 - k * 0.6)) return;
+      const a = Math.random() * TAU, r = rr(2, radius * 0.9), p0 = c.clone().add(v3(Math.cos(a) * r, 0.25, Math.sin(a) * r)), p1 = p0.clone().add(v3(rnd(7), 0, rnd(7))).setY(0.25);
+      beam(p0, p1, col, 0.18, 6, 0.18);
+    }, 0.7);
+    // 5) lluvia de rayos sobre el campo; los más gordos dejan su cráter
+    for (let i = 0; i < 34; i++) after(0.9 + Math.random() * 3.4, () => {
       const a = Math.random() * TAU, tgt = c.clone().add(v3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(radius * Math.sqrt(Math.random())));
-      const tp = c.clone().add(v3(Math.cos(a) * rr(4, 24), STORM_Y - 12, Math.sin(a) * rr(4, 24)));
-      megaBolt(tp, tgt.clone().setY(0.3), glow, 0.35); d.flash(0.25); impact(tgt, "lightning", 2.8, false); shakeAt(tgt, 0.3, 50);
+      const tp = c.clone().add(v3(Math.cos(a) * rr(4, 24), STORM_Y - 12, Math.sin(a) * rr(4, 24))), big = i % 4 === 0;
+      megaBolt(tp, tgt.clone().setY(0.3), glow, big ? 0.55 : 0.35, big ? 3 : 1); d.flash(big ? 0.45 : 0.25); impact(tgt, "lightning", big ? 3.6 : 2.8, false); shakeAt(tgt, big ? 0.45 : 0.3, 50);
+      if (big) { d.hole(tgt.x, tgt.z, rr(1.4, 2.2), 1.1); ringFx(tgt, 6, glow, 0.4); }
     });
     stormFade(S, 4.5);
   };
@@ -589,17 +637,108 @@ export function createEpic(d: EpicDeps) {
       if (trail) for (let i = 0; i < Math.round(dt * 160); i++) { sword.localToWorld(tp.set(rnd(10), 20 + rnd(52), rnd(4))); parts.g(tp.x, tp.y, tp.z, rnd(2), rr(2, 6), rnd(2), Math.random() < 0.5 ? GOLD : 0xffffff, rr(1, 2.6), 1.6, { drag: 1, grow: -0.4 }); }
     }, 0, () => {
       trail = false; flare.removeFromParent(); flareM.dispose();
-      lightExplosion(at, radius); d.flash(0.95); shakeAt(at, 1, radius * 4);
+      judgement(at, radius);
       impact(at, "lightning", 7, true); impact(at, "physical", 5, true);
-      ringFx(at, radius, GOLD, 0.6); ringFx(at, radius * 0.55, GOLD, 0.45); sparks(at.clone().setY(0.5), "light", 140, 12, 1.4);
       for (let i = 0; i < 10; i++) { const a = (TAU * i) / 10 + Math.random() * 0.3; beam(at.clone().setY(0.3), at.clone().add(v3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(radius * rr(0.6, 1))).setY(0.3), GOLD, 0.3, 7, 0.6); }
-      riftClose(R, 2.5, 1); modTo("holy", 0, 3, 0.8);
+      riftClose(R, 2.5, 1); modTo("holy", 0, 3, 1.6);
     });
+    judgementCharge(at, radius, 2.8);
     // se queda clavada brillando ~20 s y luego se deshace en luz hacia arriba
     after(20.8, () => {
       for (let i = 0; i < 160; i++) parts.g(at.x + rnd(4), 18 + rnd(40), at.z + rnd(2), rnd(1), rr(3, 9), rnd(1), GOLD, rr(0.4, 1), 2, { grav: -2, drag: 0.5 });
       fadeOut(sword, 2);
     });
+  };
+
+  /** Mientras cae la espada: la luz se junta en el suelo donde va a clavarse y se enciende un sello que gira. */
+  const judgementCharge = (at: THREE.Vector3, radius: number, fall: number) => {
+    const sig = sigil(radius * 0.7, GOLD, 0); sig.position.copy(at).setY(0.02); root.add(sig);
+    const sm = matsOf(sig) as THREE.MeshBasicMaterial[];
+    run(fall - 0.9, (k, dt) => {
+      sm.forEach(m => { m.opacity = 0.9 * E.inQuad(k); }); sig.rotation.y += dt * (0.4 + k * 3); sig.scale.setScalar(lerp(1.4, 0.8, E.inQuad(k)));
+      for (let i = 0; i < Math.round(dt * 90 * (0.3 + k)); i++) { // motas que entran en espiral hacia el punto
+        const a = Math.random() * TAU, r = rr(6, radius * 1.3), px = at.x + Math.cos(a) * r, pz = at.z + Math.sin(a) * r, sp = r / 0.9;
+        parts.g(px, rr(0.3, 3), pz, -Math.cos(a - 0.6) * sp, rr(0, 1.5), -Math.sin(a - 0.6) * sp, Math.random() < 0.6 ? GOLD : 0xffffff, rr(0.3, 0.8), 0.85, { drag: 0.4 });
+      }
+    }, 0.9, () => dispose(sig));
+  };
+  /** El impacto de la espada: cráter enorme, explosión de luz en capas y el suelo agrietado de oro. */
+  const judgement = (at: THREE.Vector3, radius: number) => {
+    const holeR = Math.min(10, radius * 0.62), holeD = 5;
+    d.hole(at.x, at.z, holeR, holeD);
+    d.flash(1); shakeAt(at, 1, radius * 5);
+    after(0.08, () => d.flash(1));
+    const g = new THREE.Group(); g.position.copy(at).setY(0); root.add(g);
+    // 1) núcleo blanco que se hincha de golpe y esfera dorada detrás
+    const coreM = glowMat(0xffffff, 1), shellM = glowMat(0xffd56b, 0.7, true, noise(3, 2));
+    const core = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), coreM), shell = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), shellM);
+    core.position.y = shell.position.y = 3; g.add(core, shell);
+    run(1.6, (k, dt) => {
+      core.scale.setScalar(1 + radius * 0.95 * E.outExpo(clamp01(k / 0.3))); coreM.opacity = 1 - E.inQuad(clamp01(k / 0.55));
+      shell.scale.setScalar(1 + radius * 1.9 * E.outCubic(clamp01((k - 0.04) / 0.7))); shellM.opacity = 0.7 * (1 - E.inQuad(clamp01((k - 0.15) / 0.85)));
+      shell.rotation.y += dt * 0.8; shellM.map!.offset.y -= dt * 0.6;
+    }, 0, () => { core.visible = shell.visible = false; });
+    // 2) columna de luz hasta el cielo: se ensancha, aguanta y se afina
+    const colM = glowMat(0xfff2c4, 0.85, true, noise(2, 1)), innerM = glowMat(0xffffff, 1);
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(8, 12, 320, 28, 1, true), colM), inner = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 4, 320, 16, 1, true), innerM);
+    col.position.y = inner.position.y = 160; col.scale.set(0.1, 1, 0.1); inner.scale.set(0.1, 1, 0.1); g.add(col, inner);
+    run(3.2, (k, dt) => {
+      const w = k < 0.1 ? E.outQuad(k / 0.1) : 1 - E.inQuad(clamp01((k - 0.35) / 0.65)) * 0.97;
+      col.scale.set(w, 1, w); inner.scale.set(w * 1.1, 1, w * 1.1);
+      colM.opacity = 0.85 * (1 - clamp01((k - 0.6) / 0.4)); innerM.opacity = 1 - clamp01((k - 0.5) / 0.5); colM.map!.offset.y -= dt * 2.2;
+    }, 0, () => { col.visible = inner.visible = false; });
+    // 3) estrella de haces: rayos de luz finos y largos que salen en todas direcciones y giran despacio
+    const rays = new THREE.Group(); rays.position.y = 4; g.add(rays);
+    const rayGeo = new THREE.BoxGeometry(1, 1, 1); rayGeo.translate(0, 0, 0.5);
+    const rayMs: THREE.MeshBasicMaterial[] = [];
+    for (let i = 0; i < 22; i++) {
+      const m = glowMat(i % 3 ? GOLD : 0xffffff, 0.9); rayMs.push(m);
+      const r = new THREE.Mesh(rayGeo, m); r.userData.shared = true;
+      r.rotation.set(-rr(0.05, 0.9), (TAU * i) / 22 + rnd(0.2), 0, "YXZ");
+      const L = rr(60, 140), w = rr(0.5, 1.6); r.scale.set(w, w * 0.4, 0.01); rays.add(r);
+      run(1.8, k => { r.scale.z = Math.max(0.01, L * E.outExpo(clamp01(k / 0.25))); r.scale.x = w * (1 - k * 0.8); m.opacity = 0.9 * (1 - E.inQuad(k)); }, rr(0, 0.12));
+    }
+    run(2, (_k, dt) => { rays.rotation.y += dt * 0.35; }, 0, () => { rays.visible = false; });
+    // 4) onda expansiva a ras de suelo y muro de polvo dorado que barre el campo
+    const waveM = glowMat(0xffe7a3, 0.9), wave = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 96), waveM); wave.rotation.x = -Math.PI / 2; wave.position.y = 0.4; g.add(wave);
+    const wallM = glowMat(0xffdf8a, 0.5, true, noise(6, 1)), wall = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 7, 64, 1, true), wallM); wall.position.y = 3.5; g.add(wall);
+    run(1.4, (k, dt) => {
+      const r = 2 + radius * 3 * E.outCubic(k); wave.scale.setScalar(r); wall.scale.set(r, lerp(1, 0.3, k), r);
+      waveM.opacity = 0.9 * (1 - k); wallM.opacity = 0.5 * (1 - E.inQuad(k)); wallM.map!.offset.x += dt * 0.5;
+      for (let i = 0; i < Math.round(dt * 160); i++) { const a = Math.random() * TAU; parts.s(at.x + Math.cos(a) * r, 0.5, at.z + Math.sin(a) * r, Math.cos(a) * 6, rr(1, 4), Math.sin(a) * 6, 0xcbb48a, rr(1.2, 2.6), 1.4, { drag: 1.6, grow: 1.6, alpha: 0.45 }); }
+    }, 0.05, () => { wave.visible = wall.visible = false; });
+    // 5) aureola en el cielo y segundo latido de luz
+    const haloM = glowMat(GOLD, 0.9), halo = new THREE.Mesh(new THREE.TorusGeometry(1, 0.06, 8, 96), haloM); halo.rotation.x = Math.PI / 2; halo.position.y = 45; g.add(halo);
+    run(2.4, k => { halo.scale.setScalar(4 + radius * 2.4 * E.outCubic(k)); haloM.opacity = 0.9 * (1 - k); }, 0.2, () => { halo.visible = false; });
+    after(0.75, () => { lightExplosion(at.clone().setY(1), radius * 0.6); ringFx(at, radius * 2.2, 0xfff2cc, 0.9); shakeAt(at, 0.6, radius * 4); });
+    // 6) roca: losas del borde del cráter que salen volando y caen
+    const rock = solidMat(0x6e6455, { rough: 1 });
+    for (let i = 0; i < 26; i++) {
+      const a = (TAU * i) / 26 + rnd(0.2), slab = new THREE.Mesh(new THREE.BoxGeometry(rr(1.5, 3.4), rr(0.6, 1.3), rr(1.5, 3)), rock);
+      const p0 = v3(Math.cos(a) * holeR * 0.8, 0, Math.sin(a) * holeR * 0.8), vel = v3(Math.cos(a) * rr(6, 16), rr(10, 22), Math.sin(a) * rr(6, 16)), spin = v3(rnd(8), rnd(8), rnd(8));
+      slab.position.copy(p0); g.add(slab);
+      let t = 0;
+      run(3, (_k, dt) => {
+        t += dt; if (slab.position.y < -0.5 && t > 0.3) return;
+        slab.position.set(p0.x + vel.x * t, p0.y + vel.y * t - 15 * t * t, p0.z + vel.z * t);
+        slab.rotation.set(spin.x * t, spin.y * t, spin.z * t);
+        if (Math.random() < 0.3) parts.g(slab.position.x, slab.position.y, slab.position.z, 0, 0, 0, GOLD, 0.5, 0.5, { drag: 1 });
+      }, 0, () => { slab.removeFromParent(); slab.geometry.dispose(); });
+    }
+    // 7) luz fundida en el fondo del cráter (se ve por el agujero) y grietas de oro que salen del borde
+    const poolM = glowMat(0xffd98a, 0.9), pool = new THREE.Mesh(new THREE.CircleGeometry(holeR * 0.7, 48), poolM); pool.rotation.x = -Math.PI / 2; pool.position.y = -holeD * 0.78; g.add(pool);
+    const crackM = glowMat(0xffd56b, 0.95);
+    for (let i = 0; i < 14; i++) {
+      const a = (TAU * i) / 14 + rnd(0.3), from = v3(Math.cos(a) * holeR * 0.98, 0.07, Math.sin(a) * holeR * 0.98), to = v3(Math.cos(a) * holeR * rr(1.6, 2.6), 0.07, Math.sin(a) * holeR * rr(1.6, 2.6));
+      const pts = boltPts(from, to, 7, 1.4).map(p => p.setY(0.07));
+      const cm = new THREE.Mesh(polyTube(pts, rr(0.12, 0.28), 4), crackM); cm.scale.y = 0.25; g.add(cm);
+    }
+    run(22, (k, dt) => {
+      const fl = 0.85 + 0.15 * Math.sin(k * 22 * 9) * Math.sin(k * 22 * 3.3);
+      poolM.opacity = 0.9 * fl * (1 - smooth(0.75, 1, k)); crackM.opacity = 0.95 * fl * (1 - smooth(0.35, 0.9, k));
+      for (let i = 0; i < Math.round(dt * 40 * (1 - k)); i++) { const a = Math.random() * TAU, r = Math.random() * holeR * 0.8; parts.g(at.x + Math.cos(a) * r, -holeD * 0.6, at.z + Math.sin(a) * r, rnd(0.6), rr(3, 8), rnd(0.6), Math.random() < 0.5 ? GOLD : 0xfff6da, rr(0.3, 0.9), 2.2, { grav: -0.5, drag: 0.6 }); }
+    }, 0, () => dispose(g));
+    sparks(at.clone().setY(1), "light", 220, 16, 1.6);
   };
 
   // ================= Prisión de Yggdrasil =================
@@ -660,8 +799,12 @@ export function createEpic(d: EpicDeps) {
       run(1.3, k => d.sink(f.id, -DEPTH * E.inCubic(k)), 1.5);
       after(6.6, () => d.sink(f.id, 0)); // vuelve (si sigue viva) al acabar la escena
     }
-    after(1.5, () => { shakeAt(at, 0.8, 120); impact(at, "physical", radius * 0.6, true); });
-    rootPrison(at.clone().setY(-DEPTH), radius, T.bark);
+    after(1.5, () => {
+      shakeAt(at, 0.8, 120); impact(at, "physical", radius * 0.6, true);
+      d.hole(at.x, at.z, 7, 3); // la sima por la que se los lleva (y por la que baja la cámara)
+      run(3.5, (_k, dt) => { for (let i = 0; i < Math.round(dt * 70); i++) { const a = Math.random() * TAU, r = rr(3, 7); parts.s(at.x + Math.cos(a) * r, rr(-2, 0), at.z + Math.sin(a) * r, rnd(0.5), -rr(4, 12), rnd(0.5), 0x5a4330, rr(0.3, 0.9), 4, { grav: 6, drag: 0.2, alpha: 0.8 }); } });
+    });
+    rootPrison(at.clone().setY(-DEPTH), radius, T.bark, d.foes(at.x, at.z, radius + 2).map(f => v3(f.pos.x - at.x, 0, f.pos.z - at.z)));
     // el árbol se queda dos minutos y luego se marchita y se hunde
     after(120, () => {
       const c0 = T.mats.map(m => m.color.clone()), ei = T.mats.map(m => m.emissiveIntensity), wither = new THREE.Color(0x594d40);
@@ -669,20 +812,56 @@ export function createEpic(d: EpicDeps) {
       run(6, k => { T.tree.position.y = -120 * E.inQuad(k); }, 5, () => { tasks.cancel(T.root); dispose(T.root); });
     });
   };
-  /** La cárcel bajo tierra: caverna oscura con raíces colgando y una jaula de raíces en medio. */
-  const rootPrison = (center: THREE.Vector3, radius: number, bark: THREE.Material) => {
+  /** La cárcel bajo tierra: caverna con vetas de luz, raíces colgando, la jaula que se cierra y raíces que atan a cada preso. */
+  const rootPrison = (center: THREE.Vector3, radius: number, bark: THREE.Material, captives: THREE.Vector3[]) => {
     const cave = new THREE.Group(); cave.position.copy(center); root.add(cave);
-    const earth = solidMat(0x33241a, { map: noise(4, 3), rough: 1 }); earth.side = THREE.BackSide;
-    const shell = new THREE.Mesh(new THREE.SphereGeometry(34, 24, 12), earth); shell.scale.y = 40 / 68; cave.add(shell);
+    const earth = solidMat(0x2e2016, { map: noise(4, 3), rough: 1 }); earth.side = THREE.BackSide;
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(34, 28, 14), earth); shell.scale.y = 40 / 68; cave.add(shell);
+    const floorM = solidMat(0x3a2a1c, { map: noise(6, 6), rough: 1 }), floor = new THREE.Mesh(new THREE.CircleGeometry(33, 40), floorM); floor.rotation.x = -Math.PI / 2; floor.position.y = -2.5; cave.add(floor);
     const glowM = glowMat(0x8cffb3, 0.25), lamp = new THREE.Mesh(new THREE.SphereGeometry(4, 12, 8), glowM); lamp.position.y = 6; cave.add(lamp);
+    // vetas de savia que laten en la roca (verde turquesa, el color de las copas)
+    const veinM = glowMat(0x66ffc2, 0.8), vb = new Builder();
+    for (let i = 0; i < 22; i++) {
+      const a = Math.random() * TAU, el = rr(-0.1, 0.9), p0 = v3(Math.cos(a) * Math.cos(el), Math.sin(el) * 0.6, Math.sin(a) * Math.cos(el)).multiplyScalar(32.5);
+      let prev = p0;
+      for (let k = 0; k < 6; k++) { const nx = prev.clone().add(v3(rnd(5), -rr(1, 3), rnd(5))).normalize().multiplyScalar(32.5); nx.y = Math.max(-2, nx.y * 0.6 / Math.max(0.6, Math.abs(nx.y) / 20 + 0.6)); vb.seg(prev, nx, 0.22, 0.12, veinM, 4); prev = nx; }
+    }
+    const veins = vb.build(); cave.add(veins);
+    // setas que brillan y piedras en el suelo
+    const capM = glowMat(0x7dffd0, 0.75), stemM = solidMat(0xd9e8d0, { emissive: 0x66ffc2, ei: 0.25 }), stoneM = solidMat(0x4a3a2c, { rough: 1 }), mb = new Builder();
+    for (let i = 0; i < 40; i++) {
+      const a = Math.random() * TAU, r = rr(radius + 5, 30), x = Math.cos(a) * r, z = Math.sin(a) * r, h = rr(0.4, 1.6);
+      if (i % 3) { mb.add(new THREE.CylinderGeometry(0.08 * h, 0.12 * h, h, 5), stemM, [x, -2.5 + h / 2, z]); mb.add(new THREE.SphereGeometry(0.45 * h, 8, 4, 0, TAU, 0, Math.PI / 2), capM, [x, -2.5 + h, z]); }
+      else mb.add(new THREE.DodecahedronGeometry(rr(0.6, 1.8)), stoneM, [x, -2.3, z], [rnd(3), rnd(3), rnd(3)], [1, 0.6, 1]);
+    }
+    cave.add(mb.build());
+    // haces de luz que entran por la sima de arriba y la tierra que cae por ellos
+    const shaftM = glowMat(0xfff2c8, 0.22), shaft = new THREE.Mesh(new THREE.CylinderGeometry(6, 10, 22, 20, 1, true), shaftM); shaft.position.y = 12; cave.add(shaft);
+    // raíces colgando del techo y la jaula
     const b = new Builder(), R = radius + 2;
-    for (let i = 0; i < 26; i++) { const a = Math.random() * TAU, r = rr(6, 30), top = v3(Math.cos(a) * r, 19 - r * r * 0.012, Math.sin(a) * r); b.curve(top.clone().setY(top.y + 3), top.clone().add(v3(rnd(6), -4, rnd(6))), top.clone().add(v3(rnd(8), -rr(8, 16), rnd(8))), 1.1, 0.15, bark, 3); }
+    for (let i = 0; i < 34; i++) { const a = Math.random() * TAU, r = rr(6, 30), top = v3(Math.cos(a) * r, 19 - r * r * 0.012, Math.sin(a) * r); b.curve(top.clone().setY(top.y + 3), top.clone().add(v3(rnd(6), -4, rnd(6))), top.clone().add(v3(rnd(8), -rr(8, 16), rnd(8))), 1.1, 0.15, bark, 3); }
     for (let i = 0; i < 16; i++) { const a = (TAU * i) / 16, dd = v3(Math.cos(a), 0, Math.sin(a)); b.curve(dd.clone().multiplyScalar(2).setY(16), dd.clone().multiplyScalar(R * 1.35).setY(1), dd.clone().multiplyScalar(2).setY(-12), 1, 1, bark, 7); }
     for (const y of [-4, 7]) { let prev: THREE.Vector3 | null = null; for (let k = 0; k <= 24; k++) { const a = (TAU * k) / 24, p = v3(Math.cos(a), 0, Math.sin(a)).multiplyScalar(R * (y < 0 ? 0.92 : 0.85)).setY(y); if (prev) b.seg(prev, p, 0.55, 0.55, bark, 5); prev = p; } }
     b.seg(v3(0, 16, 0), v3(0, 21, 0), 2.6, 1.6, bark);
     const cage = b.build(); cage.children.forEach(m => { m.userData.sharedMat = true; }); cave.add(cage);
-    after(3, () => { if (prisonSub) prisonSub.until = performance.now() + 3400; });
-    after(6.4, () => { cave.remove(cage); cage.traverse(o => (o as THREE.Mesh).geometry?.dispose()); dispose(cave); });
+    cage.scale.set(1.5, 1.15, 1.5);
+    run(1.6, k => { const s = lerp(1.5, 1, E.outBack(k)); cage.scale.set(s, lerp(1.15, 1, E.outBack(k)), s); }, 1.6); // la jaula se cierra al llegar los presos
+    // raíces que se enroscan en espiral a cada preso
+    const binds = new THREE.Group(); cave.add(binds);
+    for (const cp of captives.slice(0, 8)) {
+      const cb = new Builder();
+      for (let j = 0; j < 3; j++) { let prev: THREE.Vector3 | null = null; for (let k = 0; k <= 18; k++) { const t = k / 18, a = t * TAU * 2.2 + (TAU * j) / 3, r = lerp(1.6, 0.75, Math.sin(t * Math.PI)), p = v3(cp.x + Math.cos(a) * r, lerp(-2.5, 2.6, t), cp.z + Math.sin(a) * r); if (prev) cb.seg(prev, p, 0.2, 0.18, bark, 5); prev = p; } }
+      const coil = cb.build(); coil.children.forEach(m => { m.userData.sharedMat = true; }); coil.scale.y = 0.01; binds.add(coil);
+      run(0.9, k => { coil.scale.y = Math.max(0.01, E.outCubic(k)); }, 2.4 + Math.random() * 0.3);
+      after(2.4, () => { const w = cave.localToWorld(cp.clone().setY(-1)); for (let i = 0; i < 14; i++) parts.g(w.x, w.y, w.z, rnd(6), rr(1, 5), rnd(6), 0x8cffcf, rr(0.2, 0.5), 0.8, { grav: 6, drag: 1 }); });
+    }
+    run(6.4, (k, dt) => {
+      const pulse = 0.55 + 0.45 * Math.sin(k * 6.4 * 2.4); veinM.opacity = 0.8 * pulse; capM.opacity = 0.5 + 0.3 * pulse; glowM.opacity = 0.2 + 0.1 * pulse;
+      shaftM.opacity = 0.22 * (1 - smooth(0.7, 1, k));
+      for (let i = 0; i < Math.round(dt * 30); i++) { const a = Math.random() * TAU, r = Math.random() * 28; parts.g(center.x + Math.cos(a) * r, center.y + rr(-2, 14), center.z + Math.sin(a) * r, rnd(0.6), rr(0.2, 0.8), rnd(0.6), Math.random() < 0.7 ? 0x8cffcf : 0xfff2a0, rr(0.15, 0.4), 3, { drag: 0.3, grav: -0.1 }); } // esporas
+      for (let i = 0; i < Math.round(dt * 25); i++) { const a = Math.random() * TAU, r = Math.random() * 6; parts.s(center.x + Math.cos(a) * r, center.y + 22, center.z + Math.sin(a) * r, 0, -rr(2, 6), 0, 0x6a5038, rr(0.2, 0.6), 4, { grav: 5, drag: 0.2, alpha: 0.7 }); } // tierra de la sima
+    });
+    after(6.4, () => { for (const o of [cage, ...binds.children]) { cave.remove(o); o.traverse(n => (n as THREE.Mesh).geometry?.dispose()); } dispose(cave); });
   };
   let prisonSub: { until: number } | null = null;
 
@@ -872,8 +1051,11 @@ export function createEpic(d: EpicDeps) {
       if (cine.hold > 0) { // las raíces atrapan al pecador y la cámara baja con él a la cárcel de raíces
         const tt = 6.6 - cine.hold;
         if (tt < 1.5) { cp = f.clone().addScaledVector(kd, -16).addScaledVector(side, 9).setY(5); lk = f.clone().setY(1.5); }
-        else if (tt < 2.8) { const dn = smooth(1.5, 2.8, tt); cp = f.clone().addScaledVector(kd, -16).addScaledVector(side, 9).setY(lerp(5, -46, dn)); lk = f.clone().setY(lerp(1.5, -50, dn)); }
-        else { const orb = (tt - 2.8) * 0.12; cp = f.clone().addScaledVector(kd, -Math.cos(orb) * 26).addScaledVector(side, Math.sin(orb) * 26).setY(-44); lk = f.clone().setY(-49); }
+        else if (tt < 2.8) { // se mete por la sima: primero se acerca al centro y luego cae por ella
+          const hz = smooth(1.5, 2.15, tt), dn = smooth(1.75, 2.8, tt);
+          cp = f.clone().addScaledVector(kd, -16 * (1 - hz) - 1.5).addScaledVector(side, 9 * (1 - hz)).setY(lerp(5, -40, dn)); lk = f.clone().setY(lerp(1.5, -50, smooth(1.5, 2.3, tt)));
+        }
+        else { const orb = (tt - 2.8) * 0.12, rad = lerp(1.5, 24, smooth(2.8, 3.9, tt)); cp = f.clone().addScaledVector(kd, -Math.cos(orb) * rad).addScaledVector(side, Math.sin(orb) * rad).setY(lerp(-40, -45, smooth(2.8, 3.9, tt))); lk = f.clone().setY(-49); }
         fov = fov0 + 14;
       } else { // detrás del bárbaro, mirando cómo crece el árbol
         cp = c.clone().addScaledVector(kd, -lerp(10, 60, u)).addScaledVector(side, lerp(8, 25, u)).setY(lerp(3, 10, u));

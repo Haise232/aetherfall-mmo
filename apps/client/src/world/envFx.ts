@@ -112,6 +112,8 @@ export interface EnvFx {
   /** Derribados según el servidor (pares [árbol, cómo] del snapshot; undefined = ninguno). */
   setFelled(list: number[] | undefined): void;
   update(dt: number, cam: THREE.Vector3): void;
+  /** Agujero de `r` m y `d` de hondo en (x, z), con su polvareda (las escenas épicas los abren en su impacto). */
+  hole(x: number, z: number, r: number, d: number): void;
   /** Hondura del suelo en (x, z) por los agujeros (0 o negativa): para bajar a quien los pisa. */
   groundAt(x: number, z: number): number;
 }
@@ -383,6 +385,12 @@ export function createEnvFx(scene: THREE.Scene, trees: TreeHandles, grass: Grass
       after(delay, () => markAt(env.mark!, x, z, env.r, false));
     },
     fell(list, x, z, how) { for (const i of list) down(i, how, { x, z }); },
+    hole(x, z, r, d) {
+      hole(x, z, r, d);
+      const n = Math.round(10 + r * 5);
+      for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2 + rnd(-0.2, 0.2), dd = r * rnd(0.95, 1.2), s = rnd(0.15, 0.4) * (0.6 + r * 0.12); rocks.add({ x: x + Math.cos(a) * dd, y: s * 0.3, z: z + Math.sin(a) * dd, vx: 0, vy: 0, vz: 0, rx: rnd(0, 6), ry: rnd(0, 6), rz: rnd(0, 6), s, sy: s * 0.7, max: HOLE_LIFE, fly: false, grow: 0.15, spin: 0 }); }
+      for (let i = 0; i < 20 + r * 4; i++) { const a = rnd(0, 6.28), sp = rnd(4, 12); rocks.add({ x, y: 0.4, z, vx: Math.cos(a) * sp, vy: rnd(6, 15), vz: Math.sin(a) * sp, rx: 0, ry: 0, rz: 0, s: rnd(0.12, 0.35), sy: rnd(0.08, 0.25), max: 60, fly: true, grow: 0, spin: rnd(-8, 8) }); }
+    },
     groundAt(x, z) {
       let y = 0;
       for (const h of holes) {
