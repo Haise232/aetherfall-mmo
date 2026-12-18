@@ -18,6 +18,8 @@ npm run dev
 
 Luego abre `http://localhost:8787`.
 
+Skills del proyecto (`.claude/skills/`): `/verificar` (typecheck, todas las pruebas de `tools/bots/*-check.ts` y build), `/probar` (copia de prueba en el puerto 8788 con `DB_PATH=:memory:`, sin tocar `valdoria.service` ni `game.db`) y `/confirmar` (commit en español sin atribución a Claude, actualizando antes `AGENTS.md` y la memoria).
+
 ## Puntos clave del código
 
 ### Clases y aspectos
