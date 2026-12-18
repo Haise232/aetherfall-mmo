@@ -23,6 +23,7 @@ import { INTERIOR_ROOMS, CITY_NAME, FLY, GODDESS_STATUE, PRAY_RANGE, ITEMS, mobO
 import { createMobModel, type MobModel } from "./models/mobs";
 import { SNOW as SNOW_COVER } from "./world/snowCover";
 import { Character, playerLook, preloadCharacters } from "./models/character";
+import { cullAll, cullStats } from "./models/cull";
 import { Broom } from "./models/broom";
 import { Steed } from "./models/steed";
 import { Dragon, createLair, preloadDragon } from "./models/dragon";
@@ -75,12 +76,33 @@ import { SHIP, SHIP_LINES, aboardShip, carryPoint, shipConstrain, shipPoses, shi
 import { createShips } from "./world/ships";
 import { createIsleLife } from "./world/isleLife";
 import { createIsleSound } from "./world/isleSound";
+import { createLoading } from "./ui/loading";
+import { gltfProgress, onGltfProgress } from "./models/gltf";
+import { createLightBudget } from "./world/lightBudget";
+import { createAdaptiveRes } from "./world/adaptiveRes";
+import { ADMIN_FORMS, MOBS, type MobId } from "@mmorpg/shared";
+
+// ---- Arranque ----
+// Pantalla de carga (index.html + ui/loading.ts). El mundo se monta por bloques con una pausa entre ellos para que la
+// barra avance; luego se esperan los modelos y se compilan TODOS los sombreadores antes del primer fotograma (antes el
+// primer fotograma los compilaba de golpe y la página se quedaba congelada y en blanco varios segundos).
+const loading = createLoading();
+/** Cede el hilo hasta que el navegador pinte (con la pestaña oculta no hay fotogramas: entonces basta un instante). */
+const paint = () => new Promise<void>(r => { let done = false; const go = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(() => setTimeout(go, 0)); setTimeout(go, 120); });
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+async function step(text: string, a: number, b: number) { loading.stage(text, a, b); await paint(); }
+await step("Levantando las murallas…", 0.04, 0.3);
 const minimap = createMinimap();
 
 const $ = (id: string) => document.getElementById(id)!;
 const info = $("info"), hpfill = $("hpfill"), hptxt = $("hptxt"), log = $("log"), chatin = $("chatin") as HTMLInputElement, deadEl = $("dead"), panel = $("panel"), xpfill = $("xpfill"), pname = $("pname"), lvl = $("lvl");
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true }); // (plantilla: agujeros en el suelo, world/stencil.ts)
+let renderer: THREE.WebGLRenderer;
+try { renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true }); } // (plantilla: agujeros en el suelo, world/stencil.ts)
+catch (e) {
+  loading.fail("Tu navegador no puede mostrar gráficos 3D (WebGL 2). Activa la aceleración por hardware en sus ajustes, actualiza el navegador o prueba con otro.");
+  throw e;
+}
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -97,7 +119,9 @@ addEventListener("resize", resize); resize();
 
 void preloadCharacters(); void preloadDragon();
 createLair(scene); // guarida del dragón (claro quemado con rocas y huesos)
+loading.progress(0.1);
 const lobby = buildLobby(scene);
+await step("Llenando el lago y los mares…", 0.3, 0.4);
 // Aldamar (el mar y sus islas) se construye la primera vez que te acercas; el agua (ondas, color de las gotas) es la del
 // lago en Valdoria y la del mar allí: swimFx y gatherFx usan este intermediario.
 const isles = createIsles(scene, lobby.lights.sun, lobby.lights.hemi);
@@ -146,6 +170,7 @@ function shipInfo(now: number, me: View) {
   if (html !== shipEl.innerHTML) shipEl.innerHTML = html;
   shipEl.hidden = !html;
 }
+await step("Abriendo las minas y los portales…", 0.4, 0.45);
 const swimFx = createSwimFx(scene, water); lobby.onSplash(swimFx);
 const portals = createPortals(scene); // portales de viaje y el orrery de la Sala de los Portales
 createCastleRooms(scene); // Sala de los Portales y Biblioteca Real (alas del patio del castillo)
@@ -156,6 +181,7 @@ const deepforge = buildDeepforge(scene); // Forjahonda: montaña, túnel y ciuda
 const sky = createSky(scene, lobby.lights);
 const nightLights = createNightLights(scene); // charcos de luz de farolas, halos y linterna del jugador
 const fireflies = createFireflies(scene);
+await step("Despertando a los vecinos…", 0.45, 0.5);
 const clockEl = $("mm-time");
 let clockShown = "";
 /** "14:20 · Tarde": hora del juego redondeada a 10 minutos. */
@@ -548,7 +574,7 @@ ws.onopen = () => {
 };
 ws.onclose = ev => {
   info.textContent = "Sin conexión con el servidor";
-  joined = false; creator.hide(); adminPanel.hide(); login.setReady(false);
+  joined = false; creator.hide(); adminPanel.hide(); login.setReady(false); login.offline();
   if (ev.code === 1012 && !kickedText) { // el servidor se está actualizando: se recarga solo cuando vuelva (la sesión recordada vuelve a entrar)
     login.showAuth("El servidor se está actualizando. Volverás a entrar en unos segundos…");
     const retry = () => fetch("/salud", { cache: "no-store" }).then(r => (r.ok ? location.reload() : setTimeout(retry, 2000)), () => setTimeout(retry, 2000));
@@ -573,7 +599,7 @@ ws.onmessage = ev => {
     if (msg.admin) { login.hide(); adminPanel.show(); } // los administradores entran directos al panel
     return;
   }
-  if (msg.t === "registered") { login.showAuth(msg.text, true); return; }
+  if (msg.t === "registered") { login.showRequested(msg.text); return; }
   if (msg.t === "adminState") { adminPanel.setState(msg); return; }
   if (msg.t === "adminResult") { adminPanel.setResult(msg); return; }
   if (msg.t === "world") { worldBanner.setEvents(msg.events); return; }
@@ -1784,9 +1810,11 @@ function control(dt: number, me: View, now: number) {
 }
 
 // ---- Bucle ----
-// Compila todos los sombreadores de la escena en segundo plano (mientras se está en la pantalla de
-// conexión): sin esto, el primer mob, portal o anochecer que veas compila su programa y da un tirón.
-void renderer.compileAsync(scene, camera);
+// Ocho luces puntuales reales siempre visibles; las de farolas, salas, catedral... se reparten entre ellas
+// (world/lightBudget.ts): el número no cambia nunca y los materiales no se recompilan al anochecer ni al entrar en una sala.
+const lightBudget = createLightBudget(scene);
+const adaptiveRes = createAdaptiveRes(renderer); // menos resolución interna si los fotogramas van lentos de forma sostenida
+let lastFrameAt = 0;
 const clock = new THREE.Clock();
 let mySpeed = 0;
 // ?debug en la URL: lectura (solo lectura) de la predicción propia para pruebas automáticas
@@ -1799,6 +1827,9 @@ if (new URLSearchParams(location.search).has("debug")) {
   (window as unknown as { __me: unknown }).__me = () => views.get(myId);
   (window as unknown as { __scene: unknown }).__scene = scene;
   (window as unknown as { __renderer: unknown }).__renderer = renderer; // renderer.info: llamadas y triángulos por fotograma
+  (window as unknown as { __cull: unknown }).__cull = cullStats; // personajes en la escena y cuántos se dibujan
+  (window as unknown as { __lights: unknown }).__lights = lightBudget.stats; // luces reales, virtuales y en uso
+  (window as unknown as { __res: unknown }).__res = () => adaptiveRes.scale; // fracción de la resolución máxima en uso
   (window as unknown as { __envFx: unknown }).__envFx = envFx; // probar agujeros y marcas sin lanzar la habilidad
   (window as unknown as { __grass: unknown }).__grass = grass;
   (window as unknown as { __snow: unknown }).__snow = SNOW_COVER; // __snow.value = 1: todo nevado al instante
@@ -1826,6 +1857,8 @@ if (new URLSearchParams(location.search).has("debug")) {
 const camTarget = new THREE.Vector3(0, 3, 0);
 function frame() {
   const dt = Math.min(0.1, clock.getDelta()), now = performance.now(), t = clock.elapsedTime;
+  if (lastFrameAt) adaptiveRes.update((now - lastFrameAt) / 1000);
+  lastFrameAt = now;
   const me = views.get(myId);
   const moving = me ? control(dt, me, now) : false;
   const rt = renderTime(now), errDecay = Math.exp(-dt * 10);
@@ -2188,7 +2221,94 @@ function frame() {
   lobby.update(dt, t, camTarget, sky.lightDir);
   { const c = clockText(sky.hour); if (c !== clockShown) { clockShown = c; clockEl.textContent = c; } }
   life.update(dt, t, me && joined ? me.group.position : camTarget);
+  lightBudget.update(dt, camTarget);
+  camera.updateMatrixWorld();
+  cullAll(scene, camera, Math.min(260, (scene.fog as THREE.Fog | null)?.far ?? camera.far)); // personajes y criaturas fuera de cuadro (o a más de 260 m, unos píxeles): ni se dibujan ni proyectan sombra
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
-frame();
+
+/** Espera a que bajen los modelos (personajes, criaturas, dragón) informando del progreso. Si alguno falla del todo se
+ *  sigue sin él (se reintentará cuando haga falta); con una conexión muy lenta, a los 90 s se entra igual. */
+async function waitModels(onProgress: (f: number) => void) {
+  const t0 = performance.now();
+  for (;;) {
+    const p = gltfProgress(); onProgress(p.frac);
+    if (p.pending === 0 || performance.now() - t0 > 90_000) return;
+    await new Promise<void>(r => { const off = onGltfProgress(() => { off(); r(); }); setTimeout(() => { off(); r(); }, 250); });
+  }
+}
+/**
+ * Compila los programas de todos los materiales de la escena (también los ocultos: efectos, pozas de partículas...).
+ * Con KHR_parallel_shader_compile el navegador los compila en paralelo sin bloquear; sin ella, preguntar si uno está
+ * listo espera a que enlace, así que se miran de pocos en pocos y la barra avanza entre medias.
+ */
+async function compileAll(onProgress: (f: number) => void) {
+  renderer.compile(scene, camera);
+  const parallel = renderer.extensions.has("KHR_parallel_shader_compile");
+  type Prog = { isReady(): boolean | null; getUniforms(): unknown; getAttributes(): unknown };
+  // todos los programas creados (un material puede tener varios: malla normal, instanciada, con esqueleto...)
+  const progs = new Set(renderer.info.programs as unknown as Prog[]);
+  const total = Math.max(1, progs.size);
+  // Primer uso de cada programa (lo que si no haría el primer fotograma): esperar a que enlace, leer su registro de
+  // errores y sus variables. Son llamadas síncronas a la GPU: de pocas en pocas, con la barra avanzando entre medias.
+  // Sin la extensión, isReady() no sabe responder (null): se usa directamente, que espera a que enlace. Con ella, si en
+  // 1,5 s no termina ninguno (hay navegadores que no avisan hasta usarlo), se deja de esperar y se usan igual.
+  let lastDone = performance.now();
+  while (progs.size) {
+    let used = 0;
+    const waitIt = parallel && performance.now() - lastDone < 1500;
+    for (const p of progs) {
+      if (waitIt && p.isReady() === false) continue; // aún compilando en paralelo: no se espera por él
+      p.getUniforms(); p.getAttributes(); progs.delete(p);
+      if (++used >= 6) break;
+    }
+    if (used) lastDone = performance.now();
+    onProgress(1 - progs.size / total);
+    await (used ? paint() : sleep(30));
+  }
+}
+/** Sube a la GPU todas las texturas de la escena (si no, el primer fotograma las sube de golpe). */
+async function uploadTextures(onProgress: (f: number) => void) {
+  const texs = new Set<THREE.Texture>();
+  const take = (v: unknown) => { if ((v as THREE.Texture)?.isTexture && !(v as THREE.Texture & { isRenderTargetTexture?: boolean }).isRenderTargetTexture) texs.add(v as THREE.Texture); };
+  scene.traverse(o => {
+    const m = (o as THREE.Mesh).material; if (!m) return;
+    for (const mat of Array.isArray(m) ? m : [m]) {
+      for (const v of Object.values(mat)) take(v);
+      const u = (mat as THREE.ShaderMaterial).uniforms; if (u) for (const k in u) take(u[k]!.value);
+    }
+  });
+  const list = [...texs]; let i = 0, t = performance.now();
+  for (const tex of list) {
+    renderer.initTexture(tex); i++;
+    if (performance.now() - t > 40) { onProgress(i / list.length); await paint(); t = performance.now(); }
+  }
+  onProgress(1);
+}
+async function boot() {
+  try {
+    // Una muestra de cada forma de personaje y de cada criatura, bajo el suelo: así sus sombreadores también se compilan
+    // ahora y no al aparecer el primero en pantalla (un tirón en mitad del combate).
+    loading.stage("Llamando a los aventureros…", 0.5, 0.75);
+    const warm = new THREE.Group(); warm.position.set(0, -300, 0); scene.add(warm);
+    for (const [cls, style] of ADMIN_FORMS) warm.add(new Character(playerLook([cls, style, 0])).group);
+    for (const id of Object.keys(MOBS) as MobId[]) warm.add(createMobModel(id).group);
+    await waitModels(f => loading.progress(f));
+    await sleep(150); // montan el modelo al llegar el .glb (y piden prestadas sus armas)
+    loading.stage("Pintando los estandartes…", 0.75, 0.82);
+    await uploadTextures(f => loading.progress(f));
+    loading.stage("Encendiendo las antorchas…", 0.82, 0.97);
+    await compileAll(f => loading.progress(f));
+    loading.stage("Abriendo las puertas…", 0.97, 1);
+    frame(); // primer fotograma: lo que faltara (mapas de sombra) se compila aquí, todavía tapado
+    scene.remove(warm); // sin liberar sus materiales: los programas siguen en uso y no hay que recompilarlos
+    await paint();
+    loading.done();
+  } catch (e) {
+    console.error(e);
+    loading.fail("Algo falló al preparar el mundo: " + (e instanceof Error ? e.message : String(e)));
+  }
+}
+(window as unknown as { __booted: boolean }).__booted = true;
+void boot();

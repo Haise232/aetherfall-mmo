@@ -59,12 +59,17 @@ export function createHttp(root: string | null) {
     if (!st?.isFile()) { res.writeHead(404, { ...SECURITY, "Content-Type": "text/plain; charset=utf-8" }).end("No encontrado"); return; }
     const hashed = /-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/.test(file); // nombres con huella de Vite: no cambian nunca
     const ext = extname(file).toLowerCase();
+    // ETag (tamaño + fecha): pasada la hora de caché, el navegador pregunta y, si no cambió, recibe un 304 vacío en vez de
+    // volver a bajar los modelos (11 MB comprimidos).
+    const etag = `W/"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
     const head = {
       ...SECURITY,
       "Content-Type": TYPES[ext] ?? "application/octet-stream",
       "Cache-Control": hashed ? "public, max-age=31536000, immutable" : ext === ".html" ? "no-cache" : "public, max-age=3600",
       Vary: "Accept-Encoding",
+      ETag: etag,
     };
+    if (String(req.headers["if-none-match"] ?? "").split(/\s*,\s*/).includes(etag)) { res.writeHead(304, head).end(); return; }
     if (ZIP.has(ext) && /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""))) {
       const buf = gz(file, st.mtimeMs);
       res.writeHead(200, { ...head, "Content-Encoding": "gzip", "Content-Length": buf.length });

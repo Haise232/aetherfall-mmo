@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
+import type { GLTF } from "three/addons/loaders/GLTFLoader.js";
+import { loadGltf } from "./gltf";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import { DRAGON_LAIR } from "@mmorpg/shared";
 import { FireFx, newU, plainMaterials, skinMaterial, tagGeometry, wingMaterial } from "./dragonFx";
@@ -12,7 +13,7 @@ import { FireFx, newU, plainMaterials, skinMaterial, tagGeometry, wingMaterial }
 // Materiales y fuego: ver dragonFx.ts.
 
 let gltf: Promise<GLTF> | null = null;
-const load = () => (gltf ??= new GLTFLoader().loadAsync("/models/Dragon.glb"));
+const load = () => (gltf ??= loadGltf("/models/Dragon.glb").catch(e => { gltf = null; throw e; }));
 export const preloadDragon = () => load();
 
 /** Medidas del modelo a escala 1 (metros): alto de la cabeza, del lomo y envergadura. */

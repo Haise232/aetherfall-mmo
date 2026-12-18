@@ -15,7 +15,7 @@ canvas { display: block; }
 kbd { font: 700 12px/1 var(--text); padding: 2px 6px 3px; background: var(--cal); color: var(--pizarra); border-radius: 2px; }
 
 /* En la pantalla de entrada y en la de creación solo se ve el estandarte. */
-body:has(#login.open, #create.open) :is(#info, #minimap, #me, #chat, #panel, #target, #quest, #journal, #prompt, #toast, #gatherbar, #district, #formbanner, #shipinfo, #skillwin, #topbar, #worldev, #announce) { display: none; }
+body:has(#login.open, #create.open, #admin:not([hidden])) :is(#pvpbadge, #info, #minimap, #me, #chat, #panel, #target, #quest, #journal, #prompt, #toast, #gatherbar, #district, #formbanner, #shipinfo, #skillwin, #topbar, #worldev, #announce) { display: none; }
 
 /* ---- Estado de conexión ---- */
 #info { position: fixed; top: 12px; left: 12px; padding: 4px 12px 5px; font-weight: 500; background: var(--pizarra); box-shadow: var(--drop); }
@@ -538,38 +538,7 @@ body:has(#login.open, #create.open) :is(#info, #minimap, #me, #chat, #panel, #ta
 @media (max-width: 720px) { #topbar span { display: none; } }
 @media (prefers-reduced-motion: reduce) { #topbar button.has { animation: none; } }
 
-/* ---- Panel de administración ---- */
-#admin { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-start; justify-content: center; padding: 24px 12px; box-sizing: border-box; background: rgba(13, 18, 28, .6); overflow: hidden auto; }
-#admin[hidden] { display: none; }
-#admin .ad-win { width: min(900px, 100%); background: var(--pizarra); box-shadow: var(--drop); border-top: 6px solid var(--oro); }
-#admin header { display: flex; align-items: center; gap: 10px; padding: 12px 18px; }
-#admin header > div { flex: 1; } #admin header small { color: var(--cal-d); font-weight: 700; }
-#admin h2 { margin: 0; font: 700 36px/1 var(--display); }
-#admin button { cursor: pointer; font: 700 14px var(--text); border: 0; border-radius: 0; padding: 7px 12px; background: var(--pizarra-d); color: var(--cal); outline: 3px solid transparent; outline-offset: 2px; }
-#admin button:hover { background: var(--cal); color: var(--pizarra); } #admin button:focus-visible { outline-color: var(--oro); }
-#admin button.ok, #admin .ad-play { background: var(--oro); color: var(--pizarra); } #admin button.no { background: var(--gules); color: var(--cal); }
-#admin button.ghost { background: none; text-decoration: underline; }
-#admin nav { display: flex; gap: 2px; padding: 0 18px; border-bottom: 2px solid var(--pizarra-d); }
-#admin nav button { background: none; color: var(--cal-d); padding: 8px 12px; } #admin nav button[aria-pressed="true"] { background: var(--pizarra-d); color: var(--oro); }
-#admin nav .n { display: inline-block; min-width: 18px; padding: 0 4px; margin-left: 4px; background: var(--gules); color: var(--cal); font-size: 12px; } #admin nav .n.gray { background: var(--pizarra-d); color: var(--cal-d); }
-#admin .ad-body { padding: 14px 18px 18px; }
-#admin .ad-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-#admin .ad-list li { display: flex; align-items: center; gap: 12px; padding: 8px 10px; background: var(--pizarra-d); border-left: 4px solid var(--cal-d); }
-#admin .ad-list li.banned { border-left-color: var(--gules); opacity: .75; } #admin .ad-events li.on { border-left-color: var(--oro); }
-#admin .ad-list li > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-#admin .ad-list b { font-size: 17px; } #admin .ad-list small { color: var(--cal-d); font-size: 13px; }
-#admin .ad-list q { font-size: 14px; font-style: italic; }
-#admin .ad-list li > div > .tag { align-self: flex-start; }
-#admin .tag { display: inline-block; padding: 0 6px; background: var(--oro); color: var(--pizarra) !important; font-weight: 700; } #admin .tag.ban { background: var(--gules); color: var(--cal) !important; }
-#admin .ad-acts { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
-#admin .ad-empty { color: var(--cal-d); margin: 6px 0; }
-#admin .ad-result { margin: 12px 18px 0; padding: 10px 12px; background: var(--pizarra-d); border-left: 4px solid var(--sinople); }
-#admin .ad-result.bad { border-left-color: var(--gules); }
-#admin .ad-result .pw { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; } #admin .ad-result .pw small { width: 100%; color: var(--cal-d); }
-#admin .ad-result code { font: 700 24px/1.2 ui-monospace, monospace; padding: 4px 10px; background: var(--cal); color: var(--pizarra); user-select: all; }
-#admin label { display: block; font-weight: 700; margin-bottom: 6px; }
-#admin textarea { width: 100%; box-sizing: border-box; font: 500 16px var(--text); padding: 8px; border: 0; border-radius: 0; background: var(--cal); color: var(--pizarra); margin-bottom: 8px; resize: vertical; }
-@media (max-width: 640px) { #admin .ad-list li { flex-direction: column; align-items: stretch; } #admin nav { overflow-x: auto; } }
+/* ---- Panel de administración: estilos en ui/admin.ts ---- */
 
 /* ---- Eventos del mundo y avisos ---- */
 #worldev { position: fixed; top: 46px; left: 50%; transform: translateX(-50%); z-index: 19; display: flex; gap: 6px; pointer-events: none; }

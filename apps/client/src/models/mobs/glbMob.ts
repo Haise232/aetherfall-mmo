@@ -2,7 +2,9 @@
 // (parado / andar / correr según la velocidad, ataque y golpe puntuales, muerte que se queda caída) y se le añade
 // el destello al golpe y el retroceso procedurales. El .glb se descarga una vez y se comparte entre todas las instancias.
 import * as THREE from "three";
-import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
+import type { GLTF } from "three/addons/loaders/GLTFLoader.js";
+import { loadGltf } from "../gltf";
+import { track, type Cullable } from "../cull";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import type { MobModel } from "./types";
 
@@ -19,8 +21,7 @@ export interface GlbSpec {
   extra?: (model: THREE.Object3D, mats: THREE.MeshStandardMaterial[]) => void; // retoques (colmillos, cerdas...)
 }
 
-const loader = new GLTFLoader(), cache = new Map<string, Promise<GLTF>>();
-export const loadGlb = (url: string) => { let p = cache.get(url); if (!p) { p = loader.loadAsync(url); cache.set(url, p); } return p; };
+export const loadGlb = (url: string): Promise<GLTF> => loadGltf(url);
 const SHADOW_M = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -12, polygonOffsetUnits: -12 });
 const HIT_M = new THREE.MeshBasicMaterial({ visible: false });
 let shadowGeo: THREE.CircleGeometry | undefined;
@@ -36,6 +37,8 @@ export class GlbMob implements MobModel {
   private mats: THREE.MeshStandardMaterial[] = [];
   private flash = 0; private flashHex = 0xffffff; private rec = 0; private dead = false; private atkT = 0; private atkE = -1; private atkD = 1; private t = Math.random() * 10; private dispo = false;
   private pendingDead = false;
+  /** Recorte por cámara (models/cull.ts). */
+  private cull: Cullable; private hiddenDt = 0;
 
   constructor(private spec: GlbSpec) {
     shadowGeo ??= new THREE.CircleGeometry(1, 16);
@@ -43,6 +46,7 @@ export class GlbMob implements MobModel {
     this.hitbox = new THREE.Mesh(new THREE.BoxGeometry(...spec.box), HIT_M); this.hitbox.position.y = spec.hitY;
     this.height = spec.height; this.ring = spec.ring;
     this.group.add(sh, this.inner, this.hitbox);
+    this.cull = { root: this.group, part: this.inner, r: Math.max(2.5, spec.height * 1.6), y: spec.height / 2, vis: true };
     void loadGlb(spec.url).then(g => this.build(g));
   }
 
@@ -85,7 +89,9 @@ export class GlbMob implements MobModel {
       if (n === "walk") a.timeScale = Math.min(2.2, Math.max(0.5, sp / s.walkSpeed)); else if (n === "run") a.timeScale = Math.min(1.6, Math.max(0.6, sp / s.runSpeed)); else a.timeScale = 1;
     }
     if (this.atkT > 0) { this.atkT -= dt; if (this.atkT <= 0) this.act.attack?.fadeOut(0.15); }
-    this.mixer.update(dt);
+    track(this.cull);
+    if (!this.cull.vis) this.hiddenDt = Math.min(2, this.hiddenDt + dt); // fuera de cuadro no se anima
+    else { this.mixer.update(dt + this.hiddenDt); this.hiddenDt = 0; }
   }
   attack() {
     const a = this.act.attack; if (!a || this.dead) return;

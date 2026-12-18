@@ -1,13 +1,14 @@
 // Base común de los humanoides con esqueleto KayKit (esqueleto y trol): carga un .glb una sola vez, clona con
 // SkeletonUtils, comparte geometrías y reparte las animaciones (reposo, andar, correr, atacar, dolor, morir).
 import * as THREE from "three";
-import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
+import type { GLTF } from "three/addons/loaders/GLTFLoader.js";
+import { loadGltf } from "../gltf";
+import { track, type Cullable } from "../cull";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import type { MobModel } from "./types";
 import { sharedClips } from "../character";
 
-const loader = new GLTFLoader(), cache = new Map<string, Promise<GLTF>>();
-export const loadGlb = (url: string) => { let p = cache.get(url); if (!p) { p = loader.loadAsync(url); cache.set(url, p); } return p; };
+export const loadGlb = (url: string): Promise<GLTF> => loadGltf(url);
 
 export interface RigCfg {
   gltf: Promise<GLTF>;
@@ -40,6 +41,8 @@ export class RigMob implements MobModel {
   protected actions = new Map<string, THREE.AnimationAction>();
   protected mats: THREE.MeshStandardMaterial[] = [];
   protected dead = false;
+  /** Recorte por cámara (models/cull.ts). */
+  private cull: Cullable; private hiddenDt = 0;
   private current = ""; private oneShot = ""; private flashT = 0; private flashHex = 0xffffff; private pendingAttack = false;
 
   constructor(protected cfg: RigCfg) {
@@ -49,6 +52,7 @@ export class RigMob implements MobModel {
     const blob = new THREE.Mesh(blobGeo, BLOB); blob.scale.setScalar(cfg.hit[0] * 0.62); blob.position.y = 0.09; blob.renderOrder = 2;
     this.holder.scale.setScalar(cfg.scale);
     this.group.add(blob, this.holder, this.hitbox);
+    this.cull = { root: this.group, part: this.holder, r: Math.max(2.5, cfg.height * 1.6), y: cfg.height / 2, vis: true };
     void Promise.all([cfg.gltf, cfg.shared ? sharedClips() : Promise.resolve([])]).then(([g, extra]) => this.build(g, extra));
   }
 
@@ -122,7 +126,9 @@ export class RigMob implements MobModel {
       else if (speed < this.cfg.runAt) this.play(c.walk, 0.2, false, Math.max(0.5, speed / this.cfg.walkRef));
       else this.play(c.run, 0.18, false, Math.max(0.7, speed / this.cfg.runRef));
     }
-    this.mixer.update(dt);
+    track(this.cull);
+    if (!this.cull.vis) this.hiddenDt = Math.min(2, this.hiddenDt + dt); // fuera de cuadro no se anima
+    else { this.mixer.update(dt + this.hiddenDt); this.hiddenDt = 0; }
     this.onUpdate(dt, speed);
   }
   protected baseEmissive(_m: THREE.MeshStandardMaterial) { return 0x000000; }

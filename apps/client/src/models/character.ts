@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { buildFocus, weaponTip, type Focus, type FocusElement } from "./magicFocus";
-import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
+import type { GLTF } from "three/addons/loaders/GLTFLoader.js";
+import { loadGltf } from "./gltf";
+import { track, type Cullable } from "./cull";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import { CLASSES, TONES, classOf, type GatherKind, type LookSel } from "@mmorpg/shared";
 import { createTools, type ToolSet } from "./tools";
@@ -11,17 +13,11 @@ export type Kind = "Mage" | "Knight" | "Barbarian" | "Rogue" | "Rogue_Hooded" | 
 
 const GLOW = 1; // intensidad del resplandor de las formas bendecidas
 const SCALE = 0.85; // los modelos miden ~2.25; el mundo usa ~1.9 m
-const loader = new GLTFLoader();
-const cache = new Map<Kind, Promise<GLTF>>();
-const load = (kind: Kind) => {
-  let p = cache.get(kind);
-  if (!p) { p = loader.loadAsync(`/models/${kind}.glb`); cache.set(kind, p); }
-  return p;
-};
+const load = (kind: Kind): Promise<GLTF> => loadGltf(`/models/${kind}.glb`);
 // Clips compartidos de KayKit Character Animations 1.1 (mismos huesos y misma postura de reposo que todos los modelos):
 // gestos de reposo, guardias de combate, pasos distintos, saludo, vítores, faenas... Se añaden a los propios de cada modelo.
 let shared: Promise<THREE.AnimationClip[]> | undefined;
-export const sharedClips = () => (shared ??= loader.loadAsync("/models/anim/RigMedium.glb").then(g => g.animations, () => []));
+export const sharedClips = () => (shared ??= loadGltf("/models/anim/RigMedium.glb").then(g => g.animations, () => { shared = undefined; return []; })); // sin ellos esta vez; el siguiente lo reintenta
 /** Precarga para que el primer personaje no aparezca con retraso. */
 export const preloadCharacters = (kinds: Kind[] = ["Mage", "Knight", "Rogue", "Rogue_Hooded", "Barbarian", "Ranger"]) => { void sharedClips(); return Promise.all(kinds.map(load)); };
 /** Forma de andar (A, B o C): los vecinos eligen una al azar para que no anden todos igual. */
@@ -147,6 +143,9 @@ export class Character {
   /** Sombra de contacto. Quien mueva al personaje en altura puede sacarla a un padre que se quede en el suelo. */
   readonly blob = new THREE.Mesh(blobGeo, BLOB);
   private holder = new THREE.Group();
+  /** Recorte por cámara (models/cull.ts): fuera de cuadro no se dibuja ni se anima. */
+  private cull: Cullable = { root: this.group, part: this.holder, r: 3, y: 1, vis: true };
+  private hiddenDt = 0;
   private model?: THREE.Object3D;
   private mixer?: THREE.AnimationMixer;
   private actions = new Map<string, THREE.AnimationAction>();
@@ -199,6 +198,7 @@ export class Character {
     this.hitbox.position.y = 0.97;
     this.blob.position.y = 0.09; this.blob.renderOrder = 2;
     this.holder.scale.setScalar(SCALE * (opts.scale ?? 1));
+    this.cull.r = 3 * (opts.scale ?? 1);
     this.group.add(this.blob, this.holder, this.hitbox);
     this.setLook(look);
   }
@@ -419,6 +419,9 @@ export class Character {
   }
   /** `speed`: velocidad real sobre el suelo en unidades/seg. */
   update(dt: number, speed: number) {
+    track(this.cull);
+    if (!this.cull.vis) { this.hiddenDt = Math.min(2, this.hiddenDt + dt); return; } // fuera de cuadro: se pone al día al volver
+    dt += this.hiddenDt; this.hiddenDt = 0;
     if (!this.mixer) return;
     const glow = this.look.glow, base = glow !== undefined ? GLOW : 0;
     if (this.flashT > 0 || (this.mats[0] && this.mats[0].emissiveIntensity !== base)) {

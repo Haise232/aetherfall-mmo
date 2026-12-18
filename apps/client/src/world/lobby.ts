@@ -319,7 +319,7 @@ export function buildLobby(scene: THREE.Scene): Lobby {
   for (const r of CASTLE_ROOMS) roomLights.push({ x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2, y: r.h - 2, big: true }); // salas del castillo
   const roomPool = [0, 1].map(() => { const pl = new THREE.PointLight(0xffc98a, 0, 14, 1.6); pl.position.set(0, -50, 0); scene.add(pl); return pl; });
   const lightPool: THREE.PointLight[] = [];
-  // 7 (no 8): la octava luz es la linterna del jugador de nightLights.ts; así de noche hay las mismas luces que antes (cada PointLight encarece todos los materiales)
+  // Estas luces son «virtuales»: world/lightBudget.ts decide cuáles alumbran de verdad (siempre 8 reales en la escena)
   for (let i = 0; i < 7; i++) { const pl = new THREE.PointLight(0xffb866, 30, 17, 2); pl.position.set(0, -50, 0); scene.add(pl); lightPool.push(pl); }
   let lightClock = 0;
 

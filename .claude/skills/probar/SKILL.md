@@ -13,11 +13,12 @@ El juego en producción corre como `valdoria.service` en el puerto **8787** con 
 2. Arranca un servidor aparte, en segundo plano (`run_in_background`), con base de datos en memoria:
 
    ```bash
-   PORT=8788 DB_PATH=:memory: ALLOW_GUEST=1 ADMIN_PASSWORD=prueba npx tsx apps/server/src/main.ts
+   PORT=8788 DB_PATH=:memory: ADMIN_PASSWORD=prueba1234 npx tsx apps/server/src/main.ts
    ```
 
    - `DB_PATH=:memory:` → nada se guarda y no hace copias en `data/backups`.
-   - `ADMIN_PASSWORD=prueba` → cuenta `admin` / `prueba` (modo administrador: todo al máximo, Ñ cambia de forma).
+   - `ADMIN_PASSWORD=prueba1234` → cuenta `admin` / `prueba1234` (modo administrador: todo al máximo, Ñ cambia de forma). **No** añadas `ALLOW_GUEST=1`: con él el servidor no exige cuenta y no crea `admin`.
+   - Para probar con un cliente sin minificar (nombres de función legibles en perfiles): `cd apps/client && npx vite build --minify false --outDir <tmp>/dist-dev` y arranca con `STATIC_DIR=<tmp>/dist-dev`.
    - Espera a que `curl -s localhost:8788/salud` responda `ok`.
 3. Abre `http://localhost:8788/?debug` (con el navegador que haya disponible: skill de Chrome o del navegador integrado; si no hay, da la URL al usuario).
 4. Al acabar, para **solo** ese proceso (por su id de tarea), nunca el servicio.
