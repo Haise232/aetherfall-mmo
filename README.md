@@ -63,7 +63,7 @@ Sin instalar nada: entras desde la web y juegas con tus amigos en el mismo mundo
 Valdoria es un MMORPG de mundo persistente que corre entero en el navegador. Todos los jugadores son magos: eliges escuela (Arcana, Fuego, Hielo, Rayo o Agua) y hay misiones encadenadas, oficios de recolección (pescador, peletero, recolector y minero), una casa de subastas con moneda propia y combate en tiempo real con esquiva y ataques anunciados.
 
 > [!NOTE]
-> Este README y sus capturas describen la próxima versión: solo magos, titán, armas legendarias y ciudad rediseñada. Su código todavía no está subido a este repositorio.
+> Este README y sus capturas describen la versión que ya se juega en la beta: solo magos, titán, armas legendarias y ciudad rediseñada. Su código todavía no está subido a este repositorio.
 
 El mundo se divide en tres regiones: **Valdoria y las Cumbres de Hierro** en la superficie, **Forjahonda**, una capital minera bajo tierra, y **Aldamar**, un continente con islas, puerto y barcos de línea. Se viaja entre ellas por portales y escaleras.
 
