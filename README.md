@@ -4,9 +4,9 @@
 
 # Valdoria
 
-### Un MMORPG medieval que se juega en el navegador
+### Un MMORPG de magos que se juega en el navegador
 
-Una ciudad amurallada con castillo, catedral y barrios llenos de vida; criaturas fuera de la muralla, un dragón en su guarida, minas bajo tierra, un continente tropical al otro lado del mar, oficios, mercado entre jugadores y una diosa que bendice a quien reza ante ella.
+Una ciudad amurallada con castillo, catedral y barrios llenos de vida; cinco escuelas de magia con ataques devastadores, un titán y un dragón a los que derribar entre todos, minas bajo tierra, un continente tropical al otro lado del mar, oficios, mercado entre jugadores y una diosa que bendice a quien reza ante ella.
 Sin instalar nada: entras desde la web y juegas con tus amigos en el mismo mundo.
 
 <br />
@@ -32,9 +32,9 @@ Sin instalar nada: entras desde la web y juegas con tus amigos en el mismo mundo
 
 <br />
 
-<img src="docs/capturas/plaza-mayor.png" alt="La Plaza Mayor de Valdoria con su fuente, puestos y vecinos" width="100%" />
+<img src="docs/capturas/castillo-dia.jpg" alt="La Plaza Mayor de Valdoria con el castillo al fondo" width="100%" />
 
-<sub><b>Plaza Mayor</b> · fuente, puestos del mercado, vecinos paseando, minimapa con el barrio actual y la misión en curso</sub>
+<sub><b>Plaza Mayor y castillo</b> · sobre la torre más alta flota el gran cristal de Valdoria</sub>
 
 </div>
 
@@ -60,7 +60,10 @@ Sin instalar nada: entras desde la web y juegas con tus amigos en el mismo mundo
 
 ## Qué es Valdoria
 
-Valdoria es un MMORPG de mundo persistente que corre entero en el navegador. Hay cuatro clases (Caballero, Bárbaro, Mago y Pícaro), misiones encadenadas, oficios de recolección (pescador, peletero, recolector y minero), una casa de subastas con moneda propia y combate en tiempo real con esquiva y ataques anunciados.
+Valdoria es un MMORPG de mundo persistente que corre entero en el navegador. Todos los jugadores son magos: eliges escuela (Arcana, Fuego, Hielo, Rayo o Agua) y hay misiones encadenadas, oficios de recolección (pescador, peletero, recolector y minero), una casa de subastas con moneda propia y combate en tiempo real con esquiva y ataques anunciados.
+
+> [!NOTE]
+> Este README y sus capturas describen la próxima versión: solo magos, titán, armas legendarias y ciudad rediseñada. Su código todavía no está subido a este repositorio.
 
 El mundo se divide en tres regiones: **Valdoria y las Cumbres de Hierro** en la superficie, **Forjahonda**, una capital minera bajo tierra, y **Aldamar**, un continente con islas, puerto y barcos de línea. Se viaja entre ellas por portales y escaleras.
 
@@ -105,9 +108,9 @@ Funciona en navegadores de escritorio con WebGL (Chrome, Firefox, Edge y Safari)
 | <kbd>R</kbd> | Montar o desmontar (también barcas, en el agua) |
 | <kbd>E</kbd> | Hablar, sentarse o trabajar en tu oficio |
 | <kbd>F</kbd> | Rezar ante la estatua de la diosa |
-| <kbd>I</kbd> · <kbd>K</kbd> · <kbd>J</kbd> · <kbd>M</kbd> | Inventario, habilidades, diario de misiones y mapa |
+| <kbd>I</kbd> · <kbd>K</kbd> · <kbd>J</kbd> · <kbd>G</kbd> · <kbd>M</kbd> | Inventario, habilidades, diario de misiones, gremio y mapa |
 | <kbd>V</kbd> | Bloquear el ratón (modo apuntado) |
-| <kbd>Enter</kbd> | Chat y gestos: `/saludar`, `/aplaudir`, `/vitorear`, `/sentarse`, `/tumbarse` |
+| <kbd>Enter</kbd> | Chat y gestos: `/saludar`, `/aplaudir`, `/vitorear`, `/sentarse`, `/tumbarse`; `/pvp` activa el combate entre jugadores y `/brillo` enciende o apaga el efecto de brillo |
 
 </details>
 
@@ -118,12 +121,32 @@ Funciona en navegadores de escritorio con WebGL (Chrome, Firefox, Edge y Safari)
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/capturas/inicio-sesion.png" alt="Pantalla de inicio de sesión sobre la ciudad de noche" />
-      <br /><sub><b>Inicio de sesión</b> · cuentas aprobadas por un administrador</sub>
+      <img src="docs/capturas/escuelas.jpg" alt="Elección de escuela con un Mago de Fuego" />
+      <br /><sub><b>Escuelas de magia</b> · cinco para elegir, cada una con sus hechizos</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/capturas/habilidades.png" alt="Ventana de habilidades del Caballero" />
-      <br /><sub><b>Habilidades</b> · rangos de clase, tres opciones por casilla y definitiva</sub>
+      <img src="docs/capturas/titan.jpg" alt="Un mago lucha de noche contra el titán Gorgoroth" />
+      <br /><sub><b>Gorgoroth, el titán</b> · zonas de peligro anunciadas y una coraza que se rompe</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/capturas/barrio-dia.jpg" alt="Avenida con casas de entramado de día" />
+      <br /><sub><b>Los barrios de día</b> · entramado, tejas y calles empedradas</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/capturas/barrio-noche.jpg" alt="La misma avenida de noche con ventanas encendidas" />
+      <br /><sub><b>Los barrios de noche</b> · farolas de cristal y ventanas que se encienden</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/capturas/mercado.jpg" alt="Mercado Cubierto junto a la catedral" />
+      <br /><sub><b>Mercado y catedral</b> · puestos y vidrieras</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/capturas/castillo-noche.jpg" alt="El castillo de noche" />
+      <br /><sub><b>El castillo de noche</b> · torres iluminadas y cristales arcanos</sub>
     </td>
   </tr>
   <tr>
@@ -132,33 +155,13 @@ Funciona en navegadores de escritorio con WebGL (Chrome, Firefox, Edge y Safari)
       <br /><sub><b>Casa de subastas</b> · los jugadores ponen precio a sus materiales</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/capturas/inventario.png" alt="Inventario con una hierba de calidad épica" />
-      <br /><sub><b>Inventario</b> · ficha, equipo, oficio y mochila con rarezas</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/capturas/recoleccion.png" alt="Mata de hierbas rica brillando junto al lago" />
-      <br /><sub><b>Recolección</b> · los puntos ricos brillan del color de su rareza</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/capturas/montura.png" alt="Jugador a caballo por la Plaza Mayor" />
-      <br /><sub><b>Monturas</b> · caballo, corcel sagrado, cabra, pantera y escoba voladora</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/capturas/barrio-viejo.png" alt="Callejón del Barrio Viejo con casas de entramado" />
-      <br /><sub><b>Barrio Viejo</b> · cada barrio tiene su estandarte, colores y vida</sub>
-    </td>
-    <td width="50%" align="center">
       <img src="docs/capturas/panel-admin.png" alt="Panel de administración con eventos del mundo" />
       <br /><sub><b>Panel de administración</b> · solicitudes, cuentas, expulsiones, avisos y eventos</sub>
     </td>
   </tr>
 </table>
 
-> Las capturas son anteriores a Forjahonda, Aldamar y los barcos. Pendiente: añadir capturas de esas regiones.
+> Faltan capturas de Forjahonda, Aldamar y los barcos.
 
 ---
 
@@ -171,7 +174,7 @@ Funciona en navegadores de escritorio con WebGL (Chrome, Firefox, Edge y Safari)
 | **Seis barrios** | Plaza Mayor, Recinto del Castillo, Barrio de la Catedral, del Gremio, Viejo y del Yunque, con estandarte y rótulo al entrar |
 | **Castillo habitable** | Gran salón del trono con la Reina Isolda, Sala de los Portales y Biblioteca Real |
 | **Catedral transitable** | Nave hueca con la estatua de la diosa al fondo |
-| **Interiores** | El Gremio y las casas-taller se pueden entrar y tienen muebles y colisiones |
+| **Interiores** | En el Gremio, las casas-taller y las tiendas se puede entrar y tienen muebles y colisiones |
 | **Parques y descanso** | Sentado recuperas vida más deprisa; los vecinos pasean, charlan y se sientan |
 | **Lago y nado** | Se nada (más lento y sin atacar); hay peces, juncos y nenúfares |
 | **Día y noche** | Ciclo de 24 minutos compartido por todos: sol, luna, estrellas, nubes, farolas, luciérnagas y ventanas encendidas |
@@ -180,19 +183,22 @@ Funciona en navegadores de escritorio con WebGL (Chrome, Firefox, Edge y Safari)
 | **Aldamar y Puerto Escama** | Continente con islas, capital tropical con palacio y mercado de especias, faro y pecio |
 | **Barcos de línea** | Dos líneas con horario fijo que unen el puerto con las islas; se viaja a bordo |
 
-### Clases y combate
+### Escuelas de magia y combate
 
 | Función | Descripción |
 |---------|-------------|
-| **Cuatro clases** | Caballero, Bárbaro, Mago y Pícaro, con habilidades, pasiva y montura propias |
-| **Bendición de la diosa** | Rezar 21 s transforma al Caballero en **Paladín** y al Mago en **Mago de la Luz** |
+| **Cinco escuelas** | Arcana, Fuego, Hielo, Rayo y Agua, con habilidades, pasiva y definitivas propias |
+| **Bendición de la diosa** | Rezar 21 s te transforma en **Mago de la Luz**, la sexta escuela |
 | **Árbol de habilidades** | Tres casillas con tres opciones cada una, definitiva y rangos |
-| **Rangos de clase** | Títulos por nivel con bonificación de vida y daño |
+| **Definitivas devastadoras** | Varias por escuela para elegir, con cámara de cine, cráteres, árboles que caen y terreno que arde o se hiela |
+| **Rangos** | Títulos por nivel con bonificación de vida y daño |
 | **Elementos** | Fuego, escarcha, rayo, arcano, luz, sombra y físico, con quemadura, ralentización y cadena de rayo |
 | **Esquiva y combo** | Rodada con invulnerabilidad breve; el tercer golpe seguido pega más y empuja |
 | **Enemigos por niveles** | Lobo, jabalí, araña, bandido, esqueleto y trol, cada uno con su ataque anunciado y su IA |
-| **Jefe dragón** | Vermithrax despierta con un evento del panel; quien más ayuda a derrotarlo gana la montura voladora |
-| **Monturas** | Caballo, corcel sagrado, cabra montesa, pantera sombría, escoba voladora, dragón y barcas |
+| **Jefe dragón** | Vermithrax despierta por turnos con el titán o desde el panel; quien más ayuda a derrotarlo gana la montura voladora |
+| **El titán** | Gorgoroth despierta entre los menhires, se rompe a pedazos y puede soltar una de tres armas legendarias que cambian tu definitiva |
+| **PvP opcional** | Solo entre quienes lo activan y fuera de las zonas seguras |
+| **Monturas** | Escoba voladora, dragón y barcas |
 
 ### Oficios y economía
 
@@ -202,7 +208,8 @@ Funciona en navegadores de escritorio con WebGL (Chrome, Firefox, Edge y Safari)
 | **Pesca con picada** | El servidor programa la picada; hay que pulsar a tiempo. Cañas, barcas y pesca de altura |
 | **Rarezas** | Común, poco común, rara, épica y legendaria; los puntos ricos brillan |
 | **Casa de subastas** | Órdenes de compra y venta entre jugadores, tablón de precios y moneda propia (besantes) |
-| **Tiendas** | Cañas, barcas y compra de pescado en la Lonja |
+| **Tiendas** | Armería, útiles, curtiduría, herbolario, cañas, barcas y compra de pescado en la Lonja |
+| **Gremios de jugadores** | Fundar, invitar y comprar una casa de gremio en la ciudad |
 | **Misiones** | Cadena principal y secundarias, NPCs con diálogo, marcador `!`, flecha guía y diario |
 
 ### Administración de la beta
@@ -211,7 +218,7 @@ Funciona en navegadores de escritorio con WebGL (Chrome, Firefox, Edge y Safari)
 |---------|-------------|
 | **Solicitudes** | Aceptar o rechazar cuentas; al aceptar se genera una contraseña temporal |
 | **Cuentas y conectados** | Contraseña temporal nueva, bloquear, ver quién juega y expulsar |
-| **Eventos del mundo** | Doble experiencia, doble recolección, luna de lobos y ataque del dragón |
+| **Eventos del mundo** | Doble experiencia, doble recolección, luna de lobos, dragón y titán |
 | **Avisos** | Cartel grande en pantalla para todos los conectados |
 
 ---
@@ -294,7 +301,7 @@ Monorepo con npm workspaces.
 ```
 .
 ├── packages/
-│   └── shared/          # Reglas y datos comunes: clases, progresión, objetos, oficios, mercado, mundo, protocolo
+│   └── shared/          # Reglas y datos comunes: escuelas, progresión, objetos, oficios, mercado, mundo, protocolo
 ├── apps/
 │   ├── server/          # Simulación (zone.ts), cuentas (auth.ts), subastas (market.ts), SQLite (store.ts), HTTP (http.ts)
 │   └── client/          # Three.js: mundo (world/), personajes y monturas (models/), interfaz (ui/)
@@ -388,6 +395,12 @@ No hay un ejecutor de pruebas (Jest, Vitest...): son guiones con `tsx` que levan
 | `npx tsx tools/bots/deep-check.ts` | Cumbres y Forjahonda |
 | `npx tsx tools/bots/isles-check.ts` | Salas del castillo, portales, mar, barcas y tiendas |
 | `npx tsx tools/bots/ships-check.ts` | Barcos de línea |
+| `npx tsx tools/bots/mages-check.ts` | Escuelas de magia, conversión de personajes antiguos y definitivas |
+| `npx tsx tools/bots/titan-check.ts` | Titán, armas legendarias y turnos de los jefes |
+| `npx tsx tools/bots/guild-check.ts` | Gremios de jugadores |
+| `npx tsx tools/bots/pvp-check.ts` | Combate entre jugadores |
+| `npx tsx tools/bots/env-check.ts` y `field-check.ts` | Habilidades que cambian el entorno y campos de daño |
+| `npx tsx tools/bots/admin-check.ts` | Modo administrador |
 | `npx tsx tools/bots/bench-step.ts` | Tiempo por ciclo y ancho de banda con 25, 50 y 100 jugadores |
 | `npx tsx tools/bots/load.ts` | Bots conectados a un servidor real (con `ALLOW_GUEST=1`) |
 
